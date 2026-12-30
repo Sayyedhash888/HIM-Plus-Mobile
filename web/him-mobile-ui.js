@@ -170,7 +170,7 @@
     }
   });
 
-  // ------------------------------------------------------- Backdrop
+  // ------------------------------------------------------- Backdrops
   function buildBackdrop() {
     var existing = document.getElementById('him-backdrop');
     if (existing) existing.remove();
@@ -178,6 +178,23 @@
     backdrop.id = 'him-backdrop';
     backdrop.addEventListener('click', closeAllOverlays);
     document.body.appendChild(backdrop);
+
+    // Separate backdrop INSIDE <main> (z-44) so React drawers (z-45) are NEVER covered or blocked!
+    function mountMainBackdrop() {
+      var main = document.querySelector('main');
+      if (!main) return false;
+      if (document.getElementById('him-main-backdrop')) return true;
+      var mb = document.createElement('div');
+      mb.id = 'him-main-backdrop';
+      mb.addEventListener('click', closeAllOverlays);
+      main.appendChild(mb);
+      return true;
+    }
+    if (!mountMainBackdrop()) {
+      var t = setInterval(function () {
+        if (mountMainBackdrop()) clearInterval(t);
+      }, 60);
+    }
   }
 
   // ------------------------------------------------------- 1. 44dp Top Bar
@@ -194,11 +211,18 @@
         '<span style="color:var(--him-muted);font-size:10px;flex-shrink:0">▾</span>' +
       '</button>' +
       '<div class="him-seg" role="tablist">' +
-        '<button type="button" id="him-mode-agent" class="active">AI Agents</button>' +
+        '<button type="button" id="him-mode-agent" class="active">AI</button>' +
         '<button type="button" id="him-mode-editor">Editor</button>' +
       '</div>' +
-      '<button class="him-run-btn" id="him-btn-run" aria-label="Run">▶ Run</button>';
+      '<button class="him-run-btn" id="him-btn-run" aria-label="Run">▶</button>' +
+      '<button class="him-tb-icon-btn" id="him-btn-settings" aria-label="Settings" title="Settings">' +
+        '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>' +
+      '</button>';
     document.body.appendChild(bar);
+
+    document.getElementById('him-btn-settings').addEventListener('click', function () {
+      openSettingsModal();
+    });
 
     document.getElementById('him-btn-drawer').addEventListener('click', function () {
       var open = html.classList.contains('him-nav-open');
@@ -1515,16 +1539,36 @@
 
   function syncTheme() {
     try {
-      var target = document.querySelector('main') || document.body;
-      var bg = window.getComputedStyle(target).backgroundColor || '';
-      var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-      if (!m) {
-        bg = window.getComputedStyle(document.body).backgroundColor || '';
-        m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-      }
-      if (m) {
+      var candidates = [
+        document.querySelector('#root > div'),
+        document.querySelector('main > div'),
+        document.querySelector('main'),
+        document.querySelector('header.app-drag'),
+        document.body,
+        html,
+      ];
+      for (var i = 0; i < candidates.length; i++) {
+        var el = candidates[i];
+        if (!el) continue;
+        var bg = window.getComputedStyle(el).backgroundColor || '';
+        var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/);
+        if (!m) continue;
+        var alpha = m[4] === undefined ? 1 : Number(m[4]);
+        if (alpha < 0.2) continue;
         var lum = (Number(m[1]) * 299 + Number(m[2]) * 587 + Number(m[3]) * 114) / 1000;
         html.classList.toggle('him-light', lum > 150);
+        return;
+      }
+      // Fallback: inspect saved theme preference
+      if (him && him.config && him.config.get) {
+        him.config.get().then(function (cfg) {
+          var t = String((cfg && cfg.prefs && cfg.prefs.theme) || '').toLowerCase();
+          if (t === 'light' || t === 'paper' || t === 'day' || t === 'alabaster') {
+            html.classList.add('him-light');
+          } else if (t) {
+            html.classList.remove('him-light');
+          }
+        }).catch(function () {});
       }
     } catch (e) {
       /* ignore */
@@ -1554,6 +1598,36 @@
         }
       });
     });
+    document.addEventListener('click', function (ev) {
+      var target = ev.target;
+      if (!target || !target.closest) return;
+
+      // Auto-close Agent sessions drawer when picking a session, creating a new agent, or opening model settings
+      if (html.classList.contains('him-drawer-open')) {
+        var agentAside = target.closest('main > div > div.flex.h-full > aside:first-child');
+        if (agentAside) {
+          var clickedBtn = target.closest('button');
+          if (clickedBtn) {
+            var txt = (clickedBtn.textContent || '').trim().toLowerCase();
+            if (txt.indexOf('new agent') >= 0 || txt.indexOf('model') >= 0 || target.closest('.thin-scrollbar')) {
+              setTimeout(function () { html.classList.remove('him-drawer-open'); }, 140);
+            }
+          }
+        }
+      }
+
+      // Auto-close Explorer drawer when tapping a file row
+      if (html.classList.contains('him-explorer-open')) {
+        var expAside = target.closest('main > div > div.flex.h-full > div.w-16 + aside');
+        if (expAside) {
+          var row = target.closest('[role="button"]');
+          if (row && !row.querySelector('svg.lucide-chevron-right, svg.lucide-chevron-down')) {
+            setTimeout(function () { html.classList.remove('him-explorer-open'); }, 140);
+          }
+        }
+      }
+    });
+
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-hidden', 'class', 'data-theme'] });
     observer.observe(html, { attributes: true, attributeFilter: ['class', 'data-theme'] });
     setTimeout(syncTheme, 200);
