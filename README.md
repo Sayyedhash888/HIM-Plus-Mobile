@@ -1,11 +1,11 @@
-# HIM+ UDE for Android (preview)
+# HIM+ UDE for Android (`v0.0.2-alpha`)
 
-**HIM+ UDE 0.3.9 — the AI-first development environment — running on Android.**
-The real React + Monaco renderer from
-[`Sayyedhash888/him-plus`](https://github.com/Sayyedhash888/him-plus) is bundled
-into an installable APK; the Electron main process is replaced by a small
-Android shell with native file storage, native HTTP streaming for providers,
-a system shell and an embedded CPython 3.8.
+**HIM+ UDE (`0.0.2-alpha`) — a touch-native mobile AI IDE & agent workbench for Android.**
+Built around the real React + Monaco renderer from
+[`Sayyedhash888/him-plus`](https://github.com/Sayyedhash888/him-plus) bundled
+into an Android shell with dual-root POSIX/external storage, real `git` support,
+a native JNI PTY terminal engine with Termux userland/bridge support, native HTTP/SSE
+streaming for AI providers, and an embedded CPython 3.8 fallback.
 
 <p align="center">
   <img src="docs/screenshot-approval.png" width="30%" alt="Agent approval gate on Android" />
@@ -15,36 +15,37 @@ a system shell and an embedded CPython 3.8.
 
 ---
 
-## ⬇️ Download the APK (`v0.0.1-alpha`)
+## ⬇️ Download the APK (`v0.0.2-alpha`)
 
-> **Alpha pre-release:** This build is an early alpha (`v0.0.1-alpha`) and is not yet stable. Expect rough edges and breaking changes.
+> **Alpha pre-release:** This build is an early alpha (`v0.0.2-alpha`) and is not yet stable. Expect rough edges and breaking changes.
 
 | | |
 |---|---|
-| **Direct download (APK)** | **[HIMPlus-UDE-0.3.9-android-preview.apk](https://github.com/Sayyedhash888/HIM-Plus-Mobile/releases/download/v0.0.1-alpha/HIMPlus-UDE-0.3.9-android-preview.apk)** |
-| Release page | [v0.0.1-alpha](https://github.com/Sayyedhash888/HIM-Plus-Mobile/releases/tag/v0.0.1-alpha) |
-| Fallback raw link (`curl` / repo) | [HIMPlus-UDE-0.3.9-android-preview.apk (raw)](https://github.com/Sayyedhash888/HIM-Plus-Mobile/raw/main/apk/HIMPlus-UDE-0.3.9-android-preview.apk) |
-| Release / package | `v0.0.1-alpha` (alpha) · 29.7 MB · `ai.himplus.ude` · upstream renderer v0.3.9 (`versionCode 309`) |
-| APK SHA-256 | `a662e1e199b8b29ff589261c2b03cab1b3c45392138e48dbc9a6bedd5939915b` |
-| Requirements | Android 8.0+ (minSdk 26), `arm64-v8a` phones · `x86_64` emulators |
+| **Release / package** | `v0.0.2-alpha` (`versionName 0.0.2-alpha`, `versionCode 400`) · `ai.himplus.ude` |
+| **Release page** | [v0.0.2-alpha](https://github.com/Sayyedhash888/HIM-Plus-Mobile/releases/tag/v0.0.2-alpha) |
+| **Previous prebuilt APK (`v0.0.1-alpha`)** | [HIMPlus-UDE-0.3.9-android-preview.apk](https://github.com/Sayyedhash888/HIM-Plus-Mobile/releases/download/v0.0.1-alpha/HIMPlus-UDE-0.3.9-android-preview.apk) |
+| Requirements | Android 8.0+ (`minSdk 26`), `arm64-v8a` phones · `x86_64` emulators |
 | Signing | self-signed release key (SHA-256 `47:08:20:58:98:c6:90:7f:…`) |
 
+> **Note:** The `0.0.2-alpha` source code is on `main`. Build the APK locally with `./build.sh` (or `./build.sh` with `-PtermuxCompat=true` to target SDK 28 for direct `$PREFIX/bin` `execve` execution on Android 10+).
+
 ```bash
-adb install -r HIMPlus-UDE-0.3.9-android-preview.apk
+adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-Or open the `.apk` link on the phone and allow "install unknown apps" for the
-browser. On first launch the app creates its workspace at `/him/workspace`
-(shown as **workspace** in the UI) with a README, `src/hello.py` and notes.
+On first launch the app sets up both private POSIX storage (`~/projects`) and
+the legacy workspace (`/him/workspace`) with a README, `src/hello.py`, and notes.
+Grant **All Files Access** from **Drawer → Env** to browse and edit `/storage/emulated/0`
+directly via `~/storage`.
 
 ### First run
 
-1. Tap the gear icon → **AI providers** → pick a preset or **Add provider**
+1. Tap **☰ → Settings** → **AI providers** → pick a preset or **Add provider**
    (any OpenAI-compatible endpoint: base URL, API key) → **Fetch models** → enable a model.
 2. **Default models** → choose the primary model.
-3. Back in **AI Agents**: tap **☰** (top-left) → **+ New agent** → ask for a change.
-   Review-mode pauses `write_file` / `run_terminal_command` with an approval card
-   showing the exact action; **Allow once** applies it.
+3. Optional: Tap **☰ → Env** to grant **All Files Access**, install the `aarch64` Termux
+   bootstrap (`git`, `python3`, `openssh`, `curl`, `nodejs`), or connect an **External Termux Bridge** (`127.0.0.1`).
+4. Back in **AI Agents**: ask for a change, review the approval/diff card, and run commands directly in your active workspace.
 
 ---
 
@@ -52,23 +53,21 @@ browser. On first launch the app creates its workspace at `/him/workspace`
 
 | Area | Status |
 |---|---|
-| Agent chat: streaming SSE, reasoning deltas, tool calls, approval gates (Reject / Always allow / Allow once), auto-compaction, model fallback | ✅ real, verified on emulator |
-| File tools: `read_file`, `write_file`, `apply_patch`, `move_path`, `delete_path`, `list_directory`, `search_files` | ✅ real, scoped to `/him/workspace` |
-| Providers: add endpoint, fetch models, chat | ✅ real — native `HttpURLConnection`, so provider CORS does not apply; HTTP LAN endpoints allowed |
-| Chat history, config, attachments | ✅ real (persisted; sessions survive app restarts) |
-| Editor: Monaco, tabs, explorer, quick open, image viewer, markdown preview | ✅ real |
-| Shell: `run_terminal_command`, terminal pane, **Run** button | ✅ real — `/system/bin/sh` (toybox: `ls`, `cat`, `grep`, `sed`, pipes, redirection); line-based terminal |
-| Python 3.8 (embedded CPython, Chaquopy) | ✅ real — `python3 script.py`, `python3 -m module`, `python3 -c "…"`, `python3 -m py_compile`, full stdlib |
-| Chained commands `a && b` (shell and/or `python3 …` steps) | ✅ real — the app splits and runs the steps itself |
-| Notebook cells (`.ipynb`) | ✅ execute in embedded Python (stdout / stderr / tracebacks); no rich display, no DataFrame wrangler |
-| Background processes (`start_background_process`, …) | ✅ real (shell) |
+| Dual-root storage | ✅ Private POSIX home (`~/projects` under app files dir) + direct `/storage/emulated/0` access via `MANAGE_EXTERNAL_STORAGE` (`~/storage` symlink) |
+| Workspace switcher & clone | ✅ `workspace ▾` bottom sheet with Recent Workspaces (branch & dirty count), HTTPS/SSH `git clone` with Android Keystore PAT/SSH vault, and breadcrumb Directory Picker |
+| Git panel | ✅ Real `git` commands: status, branch switch/create, staged vs unstaged, tap-to-stage/unstage, inline diff viewer, commit, `Pull` / `Push`, stash |
+| Terminal & PTY | ✅ Native JNI POSIX PTY (`libhim_pty.so` via `posix_openpt`/`fork`/`SIGWINCH`/`SIGINT`), multi-session tabs (`sh 1`, `sh 2`, `+`), `Output` & `Problems` tabs, graceful fallback |
+| Termux userland & bridge | ✅ Preconfigured `PREFIX`/`HOME`/`PATH`/`LD_LIBRARY_PATH`/`SSL_CERT_FILE`, `aarch64` bootstrap installer with progress, plus optional **External Termux Bridge** (`127.0.0.1` + Keystore token) |
+| Portrait mobile UI | ✅ Single 44dp top bar, left-edge swipe overlay drawer (≥44×44dp targets), 3-detent terminal bottom sheet (Collapsed / 45% / 90%), dockable extra-keys bar above keyboard (sticky `Ctrl`/`Alt` + swipe-up symbols), floating selection bar & pinch zoom |
+| Agent chat & providers | ✅ Streaming SSE, reasoning deltas, tool calls, approval gates, auto-compaction, model fallback over native `HttpURLConnection` (no CORS) |
+| File tools & watcher | ✅ `readFile`, `writeFile`, `create`, `rename`, `duplicate`, `delete`, `stat`, `listDir`, `search`, plus `FileObserver` watching |
+| Python 3 | ✅ Uses Termux `$PREFIX/bin/python3` when installed, or falls back to embedded CPython 3.8 (Chaquopy) |
+| Notebook cells (`.ipynb`) | ✅ Execute in embedded Python (stdout / stderr / tracebacks) |
 
 ### Desktop-only (answers with a clear "not available in the Android build" result)
 
-- **C/C++ compilation** (`prepareRun`, `checkSyntax`) and game-project runners — no clang toolchain is bundled.
-- **Git** (status reports "not a repo"; other calls unavailable), **LSP servers**, **MCP**, **ACP**, **Copilot**, **CLI agents**, **FIM inline completions**, **Python debugger**, **git checkpoints**, **Jupyter kernels** beyond plain Python cells, **full-screen TUIs** (`vim`, `top`, …).
-- **Arbitrary folders**: the workspace is app-private storage (`/him/workspace`). The folder picker browses inside it; real SD-card folders are not opened yet (Android scoped storage).
-- `python3` is recognised as the first word of a command or an `&&` step; `cd x && python3 y.py` goes to `sh` and reports `python3: not found`.
+- **C/C++ compilation** (`prepareRun`, `checkSyntax`) and game-project runners — no clang toolchain is bundled by default (available via Termux `pkg install clang`).
+- **LSP servers**, **MCP runtime**, **ACP**, **Copilot**, **CLI agents**, **FIM inline completions**, **Python debugger**, **git checkpoints**, **Jupyter kernels** beyond plain Python cells.
 
 ---
 
@@ -79,41 +78,27 @@ him-plus (upstream, unmodified)
    └─ npx vite build ──► dist/ ──(sync-web.mjs)──► app/src/main/assets/www/
                                                       │
    MainActivity.java  ── WebView + WebViewAssetLoader ─┤  https://appassets.androidplatform.net
-   HimNative.java     ── @JavascriptInterface bridge ──┤  fs · HTTP/SSE · shell · Python · dialogs
-   him-mobile.js      ── window.him (the HimApi contract)
-   him-mobile-ui.js   ── drawers / backdrop / mode classes
-   him-mobile.css     ── phone layout for the desktop chrome
-   him_runner.py      ── CPython entry points via Chaquopy
+   HimNative.java     ── @JavascriptInterface bridge ──┤  Storage · Keystore · Git · PTY · Termux · HTTP/SSE · Python
+   him_pty.c          ── JNI libhim_pty.so ────────────┤  posix_openpt / fork / setsid / SIGWINCH / process-group signals
+   him-mobile.js      ── window.him (the HimApi contract + workspaces/storage/termux/keystore)
+   him-mobile-ui.js   ── 44dp top bar / edge-swipe drawer / workspace sheet / 3-detent PTY sheet / extra keys
+   him-mobile.css     ── portrait-first phone layout preserving HIM+ brand styling
+   him_runner.py      ── embedded CPython fallback via Chaquopy
 ```
-
-- **Renderer**: the upstream `src/` is not edited. `him-mobile.js` implements the
-  full `window.him` contract from `shared/types.ts` (≈120 methods) on top of
-  `HimNative`; desktop-only namespaces return shape-correct "unavailable" results
-  so the UI stays coherent and the agent loop keeps working with the file tools.
-- **Providers**: `him.llm.start` streams SSE through `HttpURLConnection`
-  (`Connection: close`, no pooling) and a JS port of the desktop SSE parser with
-  the same retry/timeout policy, so provider CORS never applies.
-- **Execution**: `HimNative.execRun` runs `/system/bin/sh -c` (toybox) for shell
-  commands and routes `python`/`python3` commands to the embedded CPython
-  (`him_runner.py` via Chaquopy, lazily started on first use). Virtual
-  `/him/workspace/...` paths are mapped to real storage paths before handing
-  them to Python.
-- **Mobile layout**: `him-mobile.css` + `him-mobile-ui.js` turn the desktop chrome
-  into a phone UI without touching React source — compact top bar (no window
-  buttons), agent sidebar → left drawer (floating ☰ button), inspector →
-  right sheet, IDE side panel → slide-over drawer, settings and other modals →
-  full-screen with a horizontal tab strip.
 
 ## Repository layout
 
 ```
-app/src/main/java/ai/himplus/ude/   MainActivity.java, HimNative.java
-app/src/main/python/him_runner.py   CPython entry points (run_script, run_module, run_code, notebook_exec)
+app/src/main/java/ai/himplus/ude/   MainActivity, HimNative, StorageManagerHelper,
+                                    CredentialStore, GitRunner, TermuxEnvManager,
+                                    PtyBridge, PtySessionManager
+app/src/main/jni/                   him_pty.c, CMakeLists.txt (compiled when NDK is present)
+app/src/main/python/him_runner.py   CPython entry points (fallback when Termux python3 is absent)
 web/                                him-mobile.js, him-mobile-ui.js, him-mobile.css
-sync-web.mjs                        copies ../him-plus/dist + injects the bridge into index.html
+sync-web.mjs                        copies ../him-plus/dist + injects the mobile bridge into index.html
 build.sh                            sync-web + gradle assembleRelease
 keystore/him-plus-release.jks       self-signed dev key (alias himplus / himplus-android)
-apk/                                prebuilt signed APK (the download above)
+apk/                                previous prebuilt signed APK
 docs/                               screenshots from the emulator
 ```
 
