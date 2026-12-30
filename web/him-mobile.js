@@ -32,7 +32,7 @@
   var ATTACHMENTS_DIR = '/him/attachments';
   var CONFIG_KEY = 'him.config';
   var CHAT_PREFIX = 'him.chat.';
-  var VERSION = '0.3.9';
+  var VERSION = '0.0.2-alpha';
 
   // ---------------------------------------------------------------- utilities
 

@@ -258,7 +258,7 @@ public class TermuxEnvManager {
             conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(60000);
-            conn.setRequestProperty("User-Agent", "HIM-Plus-UDE-Android/0.4");
+            conn.setRequestProperty("User-Agent", "HIM-Plus-UDE-Android/0.0.2-alpha");
             int status = conn.getResponseCode();
             if (status >= 400) {
                 throw new Exception("Bootstrap download failed (HTTP " + status + ").");
