@@ -80,6 +80,7 @@ public class HimNative {
     private final TermuxEnvManager termux;
     private final GitRunner gitRunner;
     private final PtySessionManager ptyManager;
+    private final SshManager sshManager;
 
     HimNative(Activity activity, WebView webView) {
         this.activity = activity;
@@ -90,6 +91,7 @@ public class HimNative {
         this.credentials = new CredentialStore(activity);
         this.termux = new TermuxEnvManager(activity, storage, credentials);
         this.gitRunner = new GitRunner(storage, termux, credentials);
+        this.sshManager = new SshManager(storage, termux, credentials);
         this.ptyManager = new PtySessionManager(storage, termux, new PtySessionManager.EventCallback() {
             @Override
             public void onData(String sessionId, String data) {
@@ -1715,6 +1717,23 @@ public class HimNative {
         } catch (Exception ignored) {
         }
         return o.toString();
+    }
+
+    // ------------------------------------------------------------------ Remote VM / SSH
+
+    @JavascriptInterface
+    public String sshStatus() {
+        return sshManager.getStatusJson().toString();
+    }
+
+    @JavascriptInterface
+    public String sshTestConnection(String host, int port) {
+        return sshManager.testConnection(host, port).toString();
+    }
+
+    @JavascriptInterface
+    public String sshBuildCommand(String host, int port, String user, String keyName, String remotePath) {
+        return sshManager.buildConnectCommand(host, port, user, keyName, remotePath).toString();
     }
 
     @JavascriptInterface

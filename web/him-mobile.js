@@ -32,7 +32,7 @@
   var ATTACHMENTS_DIR = '/him/attachments';
   var CONFIG_KEY = 'him.config';
   var CHAT_PREFIX = 'him.chat.';
-  var VERSION = '0.0.3-alpha';
+  var VERSION = '0.0.4-alpha';
 
   // ---------------------------------------------------------------- utilities
 
@@ -2544,6 +2544,117 @@
           }
         }
         return Promise.resolve({ ok: false, error: 'Bridge unavailable in browser preview.' });
+      },
+    },
+    ssh: {
+      status: function () {
+        if (IS_NATIVE && typeof N.sshStatus === 'function') {
+          try {
+            return Promise.resolve(JSON.parse(N.sshStatus()));
+          } catch (e) {
+            return Promise.resolve({ ok: false, sshInstalled: false });
+          }
+        }
+        return Promise.resolve({ ok: true, sshInstalled: false, sshPath: null });
+      },
+      listProfiles: function () {
+        try {
+          var raw = JSON.parse(localStorage.getItem('him.sshProfiles') || '[]');
+          return Promise.resolve(Array.isArray(raw) ? raw : []);
+        } catch (e) {
+          return Promise.resolve([]);
+        }
+      },
+      saveProfile: function (profile) {
+        var p = Object.assign({}, profile || {});
+        if (!p.id) p.id = uid('ssh');
+        p.name = String(p.name || p.host || 'Remote VM').trim();
+        p.host = String(p.host || '').trim();
+        p.port = Number(p.port) > 0 && Number(p.port) <= 65535 ? Number(p.port) : 22;
+        p.user = String(p.user || '').trim();
+        p.remotePath = String(p.remotePath || '').trim();
+        p.authType = p.authType === 'password' ? 'password' : 'key';
+        p.updatedAt = Date.now();
+        var privateKey = p.privateKey;
+        delete p.privateKey;
+        var list = [];
+        try {
+          list = JSON.parse(localStorage.getItem('him.sshProfiles') || '[]');
+          if (!Array.isArray(list)) list = [];
+        } catch (e) {
+          list = [];
+        }
+        var keyAlias = 'ssh_key_' + p.id;
+        var saveKeyPromise = Promise.resolve();
+        if (privateKey && String(privateKey).trim()) {
+          p.keyName = keyAlias;
+          if (IS_NATIVE && typeof N.keystoreSet === 'function') {
+            saveKeyPromise = Promise.resolve().then(function () {
+              return nc('keystoreSet', keyAlias, String(privateKey).trim());
+            });
+          } else {
+            try { localStorage.setItem('him.ks.' + keyAlias, String(privateKey).trim()); } catch (e) {}
+          }
+        }
+        return saveKeyPromise.then(function () {
+          list = list.filter(function (item) { return item && item.id !== p.id; });
+          list.unshift(p);
+          localStorage.setItem('him.sshProfiles', JSON.stringify(list));
+          return p;
+        });
+      },
+      deleteProfile: function (id) {
+        var list = [];
+        try {
+          list = JSON.parse(localStorage.getItem('him.sshProfiles') || '[]');
+          if (!Array.isArray(list)) list = [];
+        } catch (e) {
+          list = [];
+        }
+        var found = list.find(function (item) { return item && item.id === id; });
+        if (found && found.keyName) {
+          if (IS_NATIVE && typeof N.keystoreDelete === 'function') {
+            try { N.keystoreDelete(found.keyName); } catch (e) {}
+          } else {
+            localStorage.removeItem('him.ks.' + found.keyName);
+          }
+        }
+        list = list.filter(function (item) { return item && item.id !== id; });
+        localStorage.setItem('him.sshProfiles', JSON.stringify(list));
+        return Promise.resolve({ ok: true });
+      },
+      test: function (host, port) {
+        if (IS_NATIVE && typeof N.sshTestConnection === 'function') {
+          try {
+            return Promise.resolve(JSON.parse(N.sshTestConnection(String(host || ''), Number(port) || 22)));
+          } catch (e) {
+            return Promise.resolve({ ok: false, error: String(e.message || e) });
+          }
+        }
+        return Promise.resolve({ ok: false, error: 'SSH test runs inside the Android app.' });
+      },
+      buildCommand: function (profile) {
+        var p = profile || {};
+        if (IS_NATIVE && typeof N.sshBuildCommand === 'function') {
+          try {
+            return Promise.resolve(JSON.parse(N.sshBuildCommand(
+              String(p.host || ''),
+              Number(p.port) || 22,
+              String(p.user || ''),
+              String(p.keyName || ''),
+              String(p.remotePath || '')
+            )));
+          } catch (e) {
+            return Promise.resolve({ ok: false, error: String(e.message || e) });
+          }
+        }
+        var target = (p.user ? p.user + '@' : '') + (p.host || '');
+        return Promise.resolve({
+          ok: true,
+          sshInstalled: false,
+          command: 'ssh -tt -p ' + (Number(p.port) || 22) + ' ' + target,
+          target: target,
+        });
       },
     },
     keystore: {

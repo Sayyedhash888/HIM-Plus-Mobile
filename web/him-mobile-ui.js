@@ -741,8 +741,9 @@
       '</div>' +
       '<div class="him-sheet-tabs" id="him-ws-tabs">' +
         '<button data-ws-tab="recent" class="active">Recent</button>' +
-        '<button data-ws-tab="clone">Clone Repo</button>' +
+        '<button data-ws-tab="clone">Clone</button>' +
         '<button data-ws-tab="browse">Browse</button>' +
+        '<button data-ws-tab="ssh">SSH / VM</button>' +
       '</div>' +
       '<div class="him-sheet-content" id="him-ws-content"></div>';
     document.body.appendChild(sheet);
@@ -820,7 +821,176 @@
       };
     } else if (state.wsTab === 'browse') {
       renderDirPicker(el);
+    } else if (state.wsTab === 'ssh') {
+      renderSshPanel(el);
     }
+  }
+
+  function renderSshPanel(container) {
+    container.innerHTML = '<div style="padding:14px;color:var(--him-muted);font-size:12px">Loading SSH / VM profiles…</div>';
+    Promise.all([him.ssh.status(), him.ssh.listProfiles()]).then(function (arr) {
+      var st = arr[0] || {};
+      var profiles = arr[1] || [];
+      container.innerHTML =
+        '<div class="him-git-box">' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">' +
+            '<span class="him-status-pill ' + (st.sshInstalled ? 'ok' : 'warn') + '">' +
+              (st.sshInstalled ? 'ssh ready' : 'openssh not installed') +
+            '</span>' +
+            (!st.sshInstalled
+              ? '<button class="him-term-hdr-btn" id="him-ssh-install">Install via Env</button>'
+              : '') +
+          '</div>' +
+          '<div style="font-size:12px;color:var(--him-muted)">Connect directly to any Linux VM, VPS, or server over SSH inside a live PTY tab. Private keys are encrypted in Android Keystore.</div>' +
+        '</div>' +
+        '<div class="him-section-hdr"><span>Saved VMs &amp; Hosts (' + profiles.length + ')</span></div>' +
+        '<div id="him-ssh-list"></div>' +
+        '<div class="him-section-hdr"><span>+ New SSH / VM Connection</span></div>' +
+        '<div class="him-git-box">' +
+          '<input class="him-input" id="him-ssh-name" placeholder="Label (e.g. Ubuntu VM, Cloud Dev)" />' +
+          '<input class="him-input" id="him-ssh-host" placeholder="Host or IP (e.g. 192.168.1.50 or vm.example.com)" autocapitalize="off" autocorrect="off" />' +
+          '<div style="display:flex;gap:8px">' +
+            '<input class="him-input" id="him-ssh-user" placeholder="Username (e.g. ubuntu)" autocapitalize="off" autocorrect="off" style="flex:1" />' +
+            '<input class="him-input" id="him-ssh-port" placeholder="Port" value="22" inputmode="numeric" style="width:84px;flex:none" />' +
+          '</div>' +
+          '<input class="him-input" id="him-ssh-rpath" placeholder="Optional remote folder (e.g. ~/project)" autocapitalize="off" autocorrect="off" />' +
+          '<textarea class="him-input" id="him-ssh-key" rows="3" placeholder="Optional SSH private key (PEM/OpenSSH) — stored in Android Keystore"></textarea>' +
+          '<div class="him-meta" id="him-ssh-test-msg"></div>' +
+          '<div class="him-btn-row">' +
+            '<button class="him-btn" id="him-ssh-test">Test TCP</button>' +
+            '<button class="him-btn" id="him-ssh-save">Save</button>' +
+            '<button class="him-btn primary" id="him-ssh-connect">Save &amp; Connect</button>' +
+          '</div>' +
+        '</div>';
+
+      var instBtn = document.getElementById('him-ssh-install');
+      if (instBtn) {
+        instBtn.onclick = function () {
+          closeAllOverlays();
+          html.classList.add('him-termux-open');
+          renderTermuxSheet();
+        };
+      }
+
+      var listEl = document.getElementById('him-ssh-list');
+      if (!profiles.length) {
+        listEl.innerHTML = '<div style="padding:10px 14px;font-size:12px;color:var(--him-muted)">No saved VMs yet. Add one below.</div>';
+      } else {
+        profiles.forEach(function (p) {
+          var row = document.createElement('div');
+          row.className = 'him-row';
+          row.style.flexDirection = 'column';
+          row.style.alignItems = 'stretch';
+          row.style.padding = '10px 12px';
+          row.style.gap = '6px';
+          var label = (p.user ? p.user + '@' : '') + p.host + ':' + (p.port || 22);
+          row.innerHTML =
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+              '<span style="font-weight:700;font-size:13.5px">' + esc(p.name || p.host) + '</span>' +
+              '<span class="him-status-pill">' + (p.keyName ? 'Key' : 'Interactive') + '</span>' +
+            '</div>' +
+            '<div class="him-meta">' + esc(label) + (p.remotePath ? ' · ' + esc(p.remotePath) : '') + '</div>' +
+            '<div class="him-btn-row">' +
+              '<button class="him-btn primary" data-act="connect" style="min-height:34px;padding:0 12px;font-size:12px">Connect</button>' +
+              '<button class="him-btn" data-act="test" style="min-height:34px;padding:0 10px;font-size:12px">Test</button>' +
+              '<button class="him-btn danger" data-act="del" style="min-height:34px;padding:0 10px;font-size:12px">Delete</button>' +
+            '</div>';
+          row.querySelector('[data-act="connect"]').onclick = function () { connectSshProfile(p); };
+          row.querySelector('[data-act="test"]').onclick = function () {
+            toast('Testing ' + p.host + ':' + (p.port || 22) + '…');
+            him.ssh.test(p.host, p.port || 22).then(function (r) {
+              if (r.ok && r.reachable) {
+                toast('Reachable in ' + r.latencyMs + 'ms' + (r.banner ? ' · ' + r.banner : ''));
+              } else {
+                toast('Failed: ' + (r.error || 'unreachable'));
+              }
+            });
+          };
+          row.querySelector('[data-act="del"]').onclick = function () {
+            if (!window.confirm('Delete "' + (p.name || p.host) + '"?')) return;
+            him.ssh.deleteProfile(p.id).then(function () { renderSshPanel(container); });
+          };
+          listEl.appendChild(row);
+        });
+      }
+
+      function readForm() {
+        return {
+          name: document.getElementById('him-ssh-name').value.trim(),
+          host: document.getElementById('him-ssh-host').value.trim(),
+          user: document.getElementById('him-ssh-user').value.trim(),
+          port: Number(document.getElementById('him-ssh-port').value) || 22,
+          remotePath: document.getElementById('him-ssh-rpath').value.trim(),
+          privateKey: document.getElementById('him-ssh-key').value.trim(),
+          authType: document.getElementById('him-ssh-key').value.trim() ? 'key' : 'password',
+        };
+      }
+
+      document.getElementById('him-ssh-test').onclick = function () {
+        var f = readForm();
+        var msg = document.getElementById('him-ssh-test-msg');
+        if (!f.host) { msg.textContent = 'Enter a host or IP first.'; return; }
+        msg.textContent = 'Probing ' + f.host + ':' + f.port + '…';
+        him.ssh.test(f.host, f.port).then(function (r) {
+          if (r.ok && r.reachable) {
+            msg.textContent = '✓ Reachable (' + r.latencyMs + 'ms)' + (r.banner ? ' · ' + r.banner : '');
+          } else {
+            msg.textContent = '✗ ' + (r.error || 'Unreachable');
+          }
+        });
+      };
+
+      document.getElementById('him-ssh-save').onclick = function () {
+        var f = readForm();
+        if (!f.host) return toast('Host or IP is required.');
+        him.ssh.saveProfile(f).then(function () {
+          toast('Saved ' + (f.name || f.host));
+          renderSshPanel(container);
+        });
+      };
+
+      document.getElementById('him-ssh-connect').onclick = function () {
+        var f = readForm();
+        if (!f.host) return toast('Host or IP is required.');
+        him.ssh.saveProfile(f).then(function (saved) {
+          connectSshProfile(saved);
+        });
+      };
+    });
+  }
+
+  function connectSshProfile(profile) {
+    him.ssh.buildCommand(profile).then(function (res) {
+      if (!res || !res.ok) {
+        toast('SSH error: ' + ((res && res.error) || 'unknown'));
+        return;
+      }
+      if (!res.sshInstalled) {
+        toast('openssh not installed yet — install Termux bootstrap in Env & Storage');
+        closeAllOverlays();
+        html.classList.add('him-termux-open');
+        renderTermuxSheet();
+        return;
+      }
+      closeAllOverlays();
+      setTermDetent('full');
+      var label = 'ssh: ' + (profile.name || profile.host);
+      him.pty.create(state.workspace, 80, 24).then(function (info) {
+        state.termSessions.push({
+          id: info.id,
+          label: label,
+          cwd: profile.host,
+          backend: info.backend,
+          text: 'Connecting to ' + res.target + ':' + res.port + '…\n',
+        });
+        state.termTab = info.id;
+        renderTermTabs();
+        renderTermOutput();
+        setTimeout(function () {
+          him.pty.input(info.id, res.command + '\r');
+        }, 120);
+      });
+    });
   }
 
   function renderDirPicker(container) {
@@ -935,8 +1105,21 @@
             '<button class="him-btn primary" id="him-bridge-save">Save Bridge</button>' +
             '<button class="him-btn" id="him-bridge-test">Test Connection</button>' +
           '</div>' +
+        '</div>' +
+        '<div class="him-section-hdr"><span>4. Remote VM / SSH</span></div>' +
+        '<div class="him-git-box">' +
+          '<div class="him-meta">Manage saved Linux VMs, VPS hosts, and SSH keys encrypted in Android Keystore.</div>' +
+          '<button class="him-btn primary" id="him-tx-open-ssh">Open SSH / VM Manager</button>' +
         '</div>';
 
+      document.getElementById('him-tx-open-ssh').onclick = function () {
+        closeAllOverlays();
+        state.wsTab = 'ssh';
+        html.classList.add('him-ws-open');
+        var tabs = document.querySelectorAll('#him-ws-tabs [data-ws-tab]');
+        tabs.forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-ws-tab') === 'ssh'); });
+        renderWsSheet();
+      };
       document.getElementById('him-tx-perm').onclick = function () {
         him.storage.requestAllFilesAccess().then(function () { setTimeout(renderTermuxSheet, 500); });
       };
