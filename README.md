@@ -15,13 +15,17 @@ a system shell and an embedded CPython 3.8.
 
 ---
 
-## ⬇️ Download the APK
+## ⬇️ Download the APK (`v0.0.1-alpha`)
+
+> **Alpha pre-release:** This build is an early alpha (`v0.0.1-alpha`) and is not yet stable. Expect rough edges and breaking changes.
 
 | | |
 |---|---|
-| **Direct download** | **[HIMPlus-UDE-0.3.9-android-preview.apk](apk/HIMPlus-UDE-0.3.9-android-preview.apk)** |
-| Raw link (for `curl` / phones) | `https://github.com/Sayyedhash888/HIM-Plus-Mobile/raw/main/apk/HIMPlus-UDE-0.3.9-android-preview.apk` |
-| Size / package | 29.7 MB · `ai.himplus.ude` · v0.3.9 (versionCode 309) |
+| **Direct download (APK)** | **[HIMPlus-UDE-0.3.9-android-preview.apk](https://github.com/Sayyedhash888/HIM-Plus-Mobile/releases/download/v0.0.1-alpha/HIMPlus-UDE-0.3.9-android-preview.apk)** |
+| Release page | [v0.0.1-alpha](https://github.com/Sayyedhash888/HIM-Plus-Mobile/releases/tag/v0.0.1-alpha) |
+| Fallback raw link (`curl` / repo) | [HIMPlus-UDE-0.3.9-android-preview.apk (raw)](https://github.com/Sayyedhash888/HIM-Plus-Mobile/raw/main/apk/HIMPlus-UDE-0.3.9-android-preview.apk) |
+| Release / package | `v0.0.1-alpha` (alpha) · 29.7 MB · `ai.himplus.ude` · upstream renderer v0.3.9 (`versionCode 309`) |
+| APK SHA-256 | `a662e1e199b8b29ff589261c2b03cab1b3c45392138e48dbc9a6bedd5939915b` |
 | Requirements | Android 8.0+ (minSdk 26), `arm64-v8a` phones · `x86_64` emulators |
 | Signing | self-signed release key (SHA-256 `47:08:20:58:98:c6:90:7f:…`) |
 
