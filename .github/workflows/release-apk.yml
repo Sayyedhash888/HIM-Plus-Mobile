@@ -1,0 +1,102 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.0.1-alpha)'
+        required: true
+        default: 'v0.0.1-alpha'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Publish GitHub Release with APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          if [ -z "$TAG" ]; then
+            echo "Could not determine release tag." >&2
+            exit 1
+          fi
+
+          shopt -s nullglob
+          APKS=(apk/*.apk)
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "No APK found under apk/." >&2
+            exit 1
+          fi
+          APK="${APKS[0]}"
+          APK_NAME="$(basename "$APK")"
+          APK_BYTES="$(stat -c%s "$APK")"
+          APK_MB="$(awk -v b="$APK_BYTES" 'BEGIN { printf "%.1f", b / 1000000 }')"
+          APK_SHA256="$(sha256sum "$APK" | awk '{ print $1 }')"
+
+          PRERELEASE_FLAG=()
+          STABILITY_NOTE=""
+          TAG_LOWER="$(printf '%s' "$TAG" | tr '[:upper:]' '[:lower:]')"
+          if [[ "$TAG_LOWER" == *alpha* || "$TAG_LOWER" == *beta* || "$TAG_LOWER" == *rc* ]]; then
+            PRERELEASE_FLAG=(--prerelease)
+            STABILITY_NOTE="> **Alpha / pre-release:** This is an early pre-release build (\`${TAG}\`) and is not yet stable. Expect rough edges and breaking changes."
+          fi
+
+          NOTES_FILE="$(mktemp)"
+          {
+            if [ -n "$STABILITY_NOTE" ]; then
+              printf '%s\n\n' "$STABILITY_NOTE"
+            fi
+            cat <<EOF
+          ### Download
+
+          Download **\`${APK_NAME}\`** from the Assets section below.
+
+          ### Package details
+
+          | Field | Value |
+          |---|---|
+          | Release tag | \`${TAG}\` |
+          | Package | \`ai.himplus.ude\` |
+          | Bundled upstream renderer | HIM+ UDE \`0.3.9\` (\`versionName 0.3.9\`, \`versionCode 309\`) |
+          | Size | ${APK_MB} MB (\`${APK_BYTES}\` bytes) |
+          | Requirements | Android 8.0+ (\`minSdk 26\`), \`arm64-v8a\` phones · \`x86_64\` emulators |
+          | APK SHA-256 | \`${APK_SHA256}\` |
+          | Signing | self-signed release key (v2), cert SHA-256 \`47:08:20:58:98:C6:90:7F:45:E7:88:9A:26:00:F0:35:1F:B6:58:F8:F7:05:02:54:9D:50:93:98:10:D7:51:5D\` |
+
+          ### Install
+
+          \`\`\`bash
+          adb install -r ${APK_NAME}
+          \`\`\`
+
+          Or download the APK on Android and allow "install unknown apps" for your browser.
+
+          See the [README](https://github.com/${REPO}#readme) for what works on device and known limitations.
+          EOF
+          } > "$NOTES_FILE"
+
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; updating asset..."
+            gh release upload "$TAG" "$APK" -R "$REPO" --clobber
+          else
+            gh release create "$TAG" "$APK" \
+              -R "$REPO" \
+              --title "HIM+ UDE for Android ${TAG}" \
+              --notes-file "$NOTES_FILE" \
+              "${PRERELEASE_FLAG[@]}"
+          fi
