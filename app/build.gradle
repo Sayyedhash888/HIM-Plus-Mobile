@@ -27,8 +27,8 @@ android {
         minSdk 26
         // Use -PtermuxCompat=true to build with targetSdk 28 for unrestricted $PREFIX/bin execve on Android 10+.
         targetSdk termuxCompat ? 28 : 34
-        versionCode 400
-        versionName '0.0.2-alpha'
+        versionCode 401
+        versionName '0.0.3-alpha'
         resourceConfigurations += ['en']
         ndk {
             // Phones (arm64) + the x86_64 emulator used for verification.

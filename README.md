@@ -1,6 +1,6 @@
-# HIM+ UDE for Android (`v0.0.2-alpha`)
+# HIM+ UDE for Android (`v0.0.3-alpha`)
 
-**HIM+ UDE (`0.0.2-alpha`) — a touch-native mobile AI IDE & agent workbench for Android.**
+**HIM+ UDE (`0.0.3-alpha`) — a touch-native mobile AI IDE & agent workbench for Android.**
 Built around the real React + Monaco renderer from
 [`Sayyedhash888/him-plus`](https://github.com/Sayyedhash888/him-plus) bundled
 into an Android shell with dual-root POSIX/external storage, real `git` support,
@@ -15,19 +15,19 @@ streaming for AI providers, and an embedded CPython 3.8 fallback.
 
 ---
 
-## ⬇️ Download the APK (`v0.0.2-alpha`)
+## ⬇️ Download the APK (`v0.0.3-alpha`)
 
-> **Alpha pre-release:** This build is an early alpha (`v0.0.2-alpha`) and is not yet stable. Expect rough edges and breaking changes.
+> **Alpha pre-release:** This build is an early alpha (`v0.0.3-alpha`) and is not yet stable. Expect rough edges and breaking changes.
 
 | | |
 |---|---|
-| **Direct download (APK)** | **[HIMPlus-UDE-v0.0.2-alpha.apk](https://github.com/Sayyedhash888/HIM-Plus-Mobile/releases/download/v0.0.2-alpha/HIMPlus-UDE-v0.0.2-alpha.apk)** |
-| **Release / package** | `v0.0.2-alpha` (`versionName 0.0.2-alpha`, `versionCode 400`) · `ai.himplus.ude` |
-| **Release page** | [v0.0.2-alpha](https://github.com/Sayyedhash888/HIM-Plus-Mobile/releases/tag/v0.0.2-alpha) |
+| **Direct download (APK)** | **[HIMPlus-UDE-v0.0.3-alpha.apk](https://github.com/Sayyedhash888/HIM-Plus-Mobile/releases/download/v0.0.3-alpha/HIMPlus-UDE-v0.0.3-alpha.apk)** |
+| **Release / package** | `v0.0.3-alpha` (`versionName 0.0.3-alpha`, `versionCode 401`) · `ai.himplus.ude` |
+| **Release page** | [v0.0.3-alpha](https://github.com/Sayyedhash888/HIM-Plus-Mobile/releases/tag/v0.0.3-alpha) |
 | Requirements | Android 8.0+ (`minSdk 26`), `arm64-v8a` phones · `x86_64` emulators |
 | Signing | self-signed release key (SHA-256 `47:08:20:58:98:c6:90:7f:…`) |
 
-> **Note:** The `0.0.2-alpha` source code is on `main`. Build the APK locally with `./build.sh` (or `./build.sh` with `-PtermuxCompat=true` to target SDK 28 for direct `$PREFIX/bin` `execve` execution on Android 10+).
+> **Note:** Build locally with `./build.sh` (or `./build.sh` with `-PtermuxCompat=true` to target SDK 28 for direct `$PREFIX/bin` `execve` execution on Android 10+).
 
 ```bash
 adb install -r app/build/outputs/apk/release/app-release.apk

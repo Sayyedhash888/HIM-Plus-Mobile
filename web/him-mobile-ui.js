@@ -300,30 +300,31 @@
         tabBtn('ai', '✦', 'AI') +
         tabBtn('packs', '📦', 'Packs') +
         tabBtn('mcp', '🔌', 'MCP') +
-        tabBtn('termux', '🐧', 'Env') +
-        tabBtn('settings', '⚙', 'Settings') +
       '</div>' +
-      '<div class="him-drawer-body" id="him-drawer-body"></div>';
+      '<div class="him-drawer-body" id="him-drawer-body"></div>' +
+      '<div class="him-drawer-footer">' +
+        '<button type="button" id="him-footer-env">🐧 Env &amp; Storage</button>' +
+        '<button type="button" id="him-footer-settings" class="accent">⚙ Settings</button>' +
+      '</div>';
     document.body.appendChild(drawer);
+
+    document.getElementById('him-footer-env').addEventListener('click', function () {
+      closeAllOverlays();
+      html.classList.add('him-termux-open');
+      renderTermuxSheet();
+    });
+
+    document.getElementById('him-footer-settings').addEventListener('click', function () {
+      openSettingsModal();
+    });
 
     drawer.querySelectorAll('.him-drawer-tab').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var tab = btn.getAttribute('data-tab');
-        if (tab === 'settings') {
-          closeAllOverlays();
-          clickDesktopControl('header.app-drag button[aria-label^="Settings"]');
-          return;
-        }
         if (tab === 'ai') {
           switchMode('agent');
           closeAllOverlays();
           html.classList.add('him-drawer-open');
-          return;
-        }
-        if (tab === 'termux') {
-          closeAllOverlays();
-          html.classList.add('him-termux-open');
-          renderTermuxSheet();
           return;
         }
         state.drawerTab = tab;
@@ -333,6 +334,14 @@
         renderDrawerBody();
       });
     });
+  }
+
+  function openSettingsModal() {
+    closeAllOverlays();
+    if (clickDesktopControl('header.app-drag button[aria-label^="Settings"]')) return;
+    if (clickDesktopControl('button[aria-label^="Settings"]')) return;
+    if (clickDesktopControl('button[title^="Settings"]')) return;
+    toast('Settings button not found');
   }
 
   function tabBtn(id, icon, label) {
@@ -1321,6 +1330,24 @@
     }, { passive: true });
   }
 
+  function syncTheme() {
+    try {
+      var target = document.querySelector('main') || document.body;
+      var bg = window.getComputedStyle(target).backgroundColor || '';
+      var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+      if (!m) {
+        bg = window.getComputedStyle(document.body).backgroundColor || '';
+        m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+      }
+      if (m) {
+        var lum = (Number(m[1]) * 299 + Number(m[2]) * 587 + Number(m[3]) * 114) / 1000;
+        html.classList.toggle('him-light', lum > 150);
+      }
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
   function syncFromRenderer() {
     var scheduled = false;
     var observer = new MutationObserver(function () {
@@ -1328,6 +1355,7 @@
       scheduled = true;
       requestAnimationFrame(function () {
         scheduled = false;
+        syncTheme();
         var main = document.querySelector('main');
         if (!main) return;
         var active = main.querySelector(':scope > div[aria-hidden="false"]');
@@ -1343,6 +1371,9 @@
         }
       });
     });
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-hidden'] });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-hidden', 'class', 'data-theme'] });
+    observer.observe(html, { attributes: true, attributeFilter: ['class', 'data-theme'] });
+    setTimeout(syncTheme, 200);
+    setTimeout(syncTheme, 900);
   }
 })();

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish (e.g. v0.0.2-alpha)'
+        description: 'Release tag to publish (e.g. v0.0.3-alpha)'
         required: true
-        default: 'v0.0.2-alpha'
+        default: 'v0.0.3-alpha'
       termux_compat:
         description: 'Build with targetSdk 28 for direct $PREFIX/bin execve on Android 10+'
         type: boolean
@@ -139,7 +139,7 @@ jobs:
           |---|---|
           | Release tag | \`${TAG}\` |
           | Package | \`ai.himplus.ude\` |
-          | Android app version | \`0.0.2-alpha\` (\`versionName 0.0.2-alpha\`, \`versionCode 400\`) |
+          | Android app version | \`0.0.3-alpha\` (\`versionName 0.0.3-alpha\`, \`versionCode 401\`) |
           | Size | ${APK_MB} MB (\`${APK_BYTES}\` bytes) |
           | Requirements | Android 8.0+ (\`minSdk 26\`), \`arm64-v8a\` phones · \`x86_64\` emulators |
           | APK SHA-256 | \`${APK_SHA256}\` |
