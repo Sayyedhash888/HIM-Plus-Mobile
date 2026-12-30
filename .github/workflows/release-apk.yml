@@ -55,13 +55,14 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Set up Android SDK + NDK + CMake
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK and CMake
+      - name: Install Android SDK 34, NDK, and CMake
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(ls -1 "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n1 || which sdkmanager)"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
 
       - name: Build upstream renderer (him-plus/dist)
         working-directory: him-plus
