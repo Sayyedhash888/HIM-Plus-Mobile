@@ -1678,11 +1678,27 @@
     runCommand: function (id, command) {
       var session = ptySessions.get(id);
       if (!session) return Promise.reject(new Error('Terminal session not found.'));
+      var cmdStr = String(command || '').trim();
+      var isPy = /^(python3?|py)(\s|$)/.test(cmdStr);
+      var termuxHasPy = false;
+      if (isPy && IS_NATIVE && typeof N.termuxStatus === 'function') {
+        try {
+          var ts = JSON.parse(N.termuxStatus());
+          termuxHasPy = Boolean(ts && ts.pythonPath && ts.pythonPath !== 'chaquopy-embedded');
+        } catch (e) {
+          termuxHasPy = false;
+        }
+      }
+      if (isPy && !termuxHasPy) {
+        return ptyStart(session, cmdStr, true).then(function (result) {
+          return { ok: result.code === 0, interrupted: Boolean(result.killed) };
+        });
+      }
       if (session.native && typeof N.ptyWrite === 'function') {
-        N.ptyWrite(id, String(command) + '\r');
+        N.ptyWrite(id, cmdStr + '\r');
         return Promise.resolve({ ok: true, interrupted: false });
       }
-      return ptyStart(session, String(command), true).then(function (result) {
+      return ptyStart(session, cmdStr, true).then(function (result) {
         return { ok: result.code === 0, interrupted: Boolean(result.killed) };
       });
     },

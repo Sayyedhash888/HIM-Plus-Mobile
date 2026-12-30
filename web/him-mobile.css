@@ -812,6 +812,101 @@ html.him-webfallback section pre {
   overflow-x: auto;
 }
 
+/* ---------------- Upstream desktop panel -> mobile drawer/sheet adapters ---------------- */
+
+/* Agent sessions sidebar -> left drawer (hidden until opened) */
+html.him-android main > div > div.flex.h-full > aside:first-child,
+html.him-webfallback main > div > div.flex.h-full > aside:first-child {
+  position: fixed !important;
+  top: var(--him-topbar-h) !important;
+  bottom: 40px !important;
+  left: 0 !important;
+  z-index: 66 !important;
+  width: min(86vw, 330px) !important;
+  max-width: 86vw !important;
+  background: rgb(var(--ink-850, 17 17 17)) !important;
+  box-shadow: 14px 0 40px rgba(0, 0, 0, 0.55);
+  transform: translateX(-105%) !important;
+  visibility: hidden !important;
+  transition: transform 0.22s ease, visibility 0.22s;
+}
+
+html.him-drawer-open main > div > div.flex.h-full > aside:first-child {
+  transform: translateX(0) !important;
+  visibility: visible !important;
+}
+
+/* IDE Explorer / Search / Source Control sidebar -> slide-over drawer (hidden by default!)
+   Without this, the Explorer permanently takes 60% of the phone screen. */
+html.him-android main > div > div.flex.h-full > div.w-16 + aside,
+html.him-webfallback main > div > div.flex.h-full > div.w-16 + aside {
+  position: fixed !important;
+  top: var(--him-topbar-h) !important;
+  bottom: 40px !important;
+  left: 0 !important;
+  z-index: 66 !important;
+  width: min(86vw, 330px) !important;
+  max-width: 86vw !important;
+  background: rgb(var(--ink-850, 17 17 17)) !important;
+  box-shadow: 14px 0 40px rgba(0, 0, 0, 0.55);
+  transform: translateX(-105%) !important;
+  visibility: hidden !important;
+  transition: transform 0.22s ease, visibility 0.22s;
+}
+
+html.him-explorer-open main > div > div.flex.h-full > div.w-16 + aside {
+  transform: translateX(0) !important;
+  visibility: visible !important;
+}
+
+/* Agent inspector (Artifacts / Changes / Terminal) -> right slide-in sheet (hidden by default) */
+html.him-android main > div > div.flex.h-full > section ~ aside,
+html.him-webfallback main > div > div.flex.h-full > section ~ aside {
+  position: fixed !important;
+  top: var(--him-topbar-h) !important;
+  right: 0 !important;
+  bottom: 40px !important;
+  left: auto !important;
+  z-index: 66 !important;
+  width: min(92vw, 400px) !important;
+  background: rgb(var(--ink-850, 17 17 17)) !important;
+  border-left: 1px solid rgb(var(--line, 38 38 38)) !important;
+  box-shadow: -14px 0 40px rgba(0, 0, 0, 0.55);
+  transform: translateX(105%) !important;
+  visibility: hidden !important;
+  transition: transform 0.22s ease, visibility 0.22s;
+}
+
+html.him-inspector-open main > div > div.flex.h-full > section ~ aside {
+  transform: translateX(0) !important;
+  visibility: visible !important;
+}
+
+/* Ensure the editor / chat column always takes 100% width on phone */
+html.him-mobile-ready main > div > div.flex.h-full {
+  width: 100% !important;
+  max-width: 100vw !important;
+}
+
+html.him-mobile-ready main > div > div.flex.h-full > section,
+html.him-mobile-ready main > div > div.flex.h-full > div.flex-1 {
+  min-width: 0 !important;
+  width: 100% !important;
+  flex: 1 1 100% !important;
+}
+
+/* Keep the upstream status footer single-line and compact above our terminal pill */
+html.him-android footer.z-40,
+html.him-webfallback footer.z-40 {
+  display: none !important;
+}
+
+/* Full-screen modals & Settings sheet */
+html.him-android div.fixed.inset-0.z-\[100\],
+html.him-webfallback div.fixed.inset-0.z-\[100\] {
+  padding: 0 !important;
+}
+
 html.him-android [aria-modal="true"],
 html.him-webfallback [aria-modal="true"] {
   width: 100vw !important;
@@ -821,6 +916,91 @@ html.him-webfallback [aria-modal="true"] {
   border-radius: 0 !important;
   border-left: 0 !important;
   border-right: 0 !important;
+}
+
+html.him-android [aria-modal="true"] > div.flex.h-full.min-h-0,
+html.him-webfallback [aria-modal="true"] > div.flex.h-full.min-h-0 {
+  flex-direction: column;
+}
+
+html.him-android [aria-modal="true"] > div.flex.h-full.min-h-0 > aside,
+html.him-webfallback [aria-modal="true"] > div.flex.h-full.min-h-0 > aside {
+  width: 100% !important;
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-right: 0;
+  border-bottom: 1px solid rgb(var(--line, 38 38 38));
+}
+
+html.him-android [aria-modal="true"] > div > aside > div.px-4.pb-3.pt-4,
+html.him-webfallback [aria-modal="true"] > div > aside > div.px-4.pb-3.pt-4,
+html.him-android [aria-modal="true"] > div > aside > div.mt-4.px-4,
+html.him-webfallback [aria-modal="true"] > div > aside > div.mt-4.px-4,
+html.him-android [aria-modal="true"] > div > aside > div.border-t,
+html.him-webfallback [aria-modal="true"] > div > aside > div.border-t,
+html.him-android [aria-modal="true"] > div > aside > div.flex-1,
+html.him-webfallback [aria-modal="true"] > div > aside > div.flex-1 {
+  display: none;
+}
+
+html.him-android [aria-modal="true"] > div > aside > nav,
+html.him-webfallback [aria-modal="true"] > div > aside > nav {
+  display: flex;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+html.him-android [aria-modal="true"] > div > aside > nav > button,
+html.him-webfallback [aria-modal="true"] > div > aside > nav > button {
+  width: auto;
+  flex: none;
+  height: 32px;
+  padding: 0 10px;
+}
+
+html.him-android [aria-modal="true"] > div > section > header,
+html.him-webfallback [aria-modal="true"] > div > section > header {
+  padding: 12px 14px;
+}
+
+html.him-android [aria-modal="true"] > div > section > div.flex.min-h-0.flex-1,
+html.him-webfallback [aria-modal="true"] > div > section > div.flex.min-h-0.flex-1 {
+  flex-direction: column;
+}
+
+html.him-android [aria-modal="true"] > div > section > div.flex.min-h-0.flex-1 > div[class*="w-["],
+html.him-webfallback [aria-modal="true"] > div > section > div.flex.min-h-0.flex-1 > div[class*="w-["] {
+  width: 100% !important;
+  flex: none;
+  max-height: 24vh;
+  border-right: 0 !important;
+  border-bottom: 1px solid rgb(var(--line, 38 38 38));
+}
+
+/* Approval card footer wrap on narrow phones */
+html.him-android section div[class*="justify-between"][class*="bg-ink-900/40"],
+html.him-webfallback section div[class*="justify-between"][class*="bg-ink-900/40"] {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+html.him-android section div[class*="justify-between"][class*="bg-ink-900/40"] > span.font-mono,
+html.him-webfallback section div[class*="justify-between"][class*="bg-ink-900/40"] > span.font-mono {
+  display: none;
+}
+
+html.him-android section div[class*="justify-between"][class*="bg-ink-900/40"] > div,
+html.him-webfallback section div[class*="justify-between"][class*="bg-ink-900/40"] > div {
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .him-progress-bar {
