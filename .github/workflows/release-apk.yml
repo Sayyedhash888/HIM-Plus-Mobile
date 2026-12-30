@@ -10,6 +10,11 @@ on:
         description: 'Release tag to publish (e.g. v0.0.2-alpha)'
         required: true
         default: 'v0.0.2-alpha'
+      termux_compat:
+        description: 'Build with targetSdk 28 for direct $PREFIX/bin execve on Android 10+'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -18,10 +23,70 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout HIM-Plus-Mobile
         uses: actions/checkout@v4
+        with:
+          path: mobile
+
+      - name: Checkout upstream renderer (him-plus)
+        uses: actions/checkout@v4
+        with:
+          repository: Sayyedhash888/him-plus
+          path: him-plus
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Python 3.12 (for Chaquopy)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Set up Android SDK + NDK + CMake
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK and CMake
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
+
+      - name: Build upstream renderer (him-plus/dist)
+        working-directory: him-plus
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm ci
+          npx vite build
+
+      - name: Sync web assets into Android project
+        working-directory: mobile
+        env:
+          RENDERER_DIST: ${{ github.workspace }}/him-plus/dist
+        run: node sync-web.mjs
+
+      - name: Build signed release APK
+        working-directory: mobile
+        env:
+          CHAQUOPY_BUILD_PYTHON: python3
+          TERMUX_COMPAT: ${{ inputs.termux_compat || 'false' }}
+        run: |
+          gradle assembleRelease --console=plain -PtermuxCompat="$TERMUX_COMPAT"
 
       - name: Publish GitHub Release with APK
+        working-directory: mobile
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_TAG: ${{ inputs.tag }}
@@ -36,17 +101,18 @@ jobs:
             exit 1
           fi
 
-          shopt -s nullglob
-          APKS=(apk/*.apk)
-          if [ "${#APKS[@]}" -eq 0 ]; then
-            echo "No APK found under apk/." >&2
+          SRC_APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$SRC_APK" ]; then
+            echo "Built APK not found at $SRC_APK" >&2
             exit 1
           fi
-          APK="${APKS[0]}"
-          APK_NAME="$(basename "$APK")"
-          APK_BYTES="$(stat -c%s "$APK")"
+
+          APK_NAME="HIMPlus-UDE-${TAG}.apk"
+          cp "$SRC_APK" "$APK_NAME"
+
+          APK_BYTES="$(stat -c%s "$APK_NAME")"
           APK_MB="$(awk -v b="$APK_BYTES" 'BEGIN { printf "%.1f", b / 1000000 }')"
-          APK_SHA256="$(sha256sum "$APK" | awk '{ print $1 }')"
+          APK_SHA256="$(sha256sum "$APK_NAME" | awk '{ print $1 }')"
 
           PRERELEASE_FLAG=()
           STABILITY_NOTE=""
@@ -92,9 +158,9 @@ jobs:
 
           if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
             echo "Release $TAG already exists; updating asset..."
-            gh release upload "$TAG" "$APK" -R "$REPO" --clobber
+            gh release upload "$TAG" "$APK_NAME" -R "$REPO" --clobber
           else
-            gh release create "$TAG" "$APK" \
+            gh release create "$TAG" "$APK_NAME" \
               -R "$REPO" \
               --title "HIM+ UDE for Android ${TAG}" \
               --notes-file "$NOTES_FILE" \

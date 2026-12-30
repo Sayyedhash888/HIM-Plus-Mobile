@@ -21,6 +21,7 @@ streaming for AI providers, and an embedded CPython 3.8 fallback.
 
 | | |
 |---|---|
+| **Direct download (APK)** | **[HIMPlus-UDE-v0.0.2-alpha.apk](https://github.com/Sayyedhash888/HIM-Plus-Mobile/releases/download/v0.0.2-alpha/HIMPlus-UDE-v0.0.2-alpha.apk)** |
 | **Release / package** | `v0.0.2-alpha` (`versionName 0.0.2-alpha`, `versionCode 400`) · `ai.himplus.ude` |
 | **Release page** | [v0.0.2-alpha](https://github.com/Sayyedhash888/HIM-Plus-Mobile/releases/tag/v0.0.2-alpha) |
 | **Previous prebuilt APK (`v0.0.1-alpha`)** | [HIMPlus-UDE-0.3.9-android-preview.apk](https://github.com/Sayyedhash888/HIM-Plus-Mobile/releases/download/v0.0.1-alpha/HIMPlus-UDE-0.3.9-android-preview.apk) |
