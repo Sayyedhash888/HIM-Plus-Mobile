@@ -158,6 +158,8 @@
   var pendingHttp = new Map();
   var pendingConfirm = new Map();
   var pendingFolder = new Map();
+  var pendingGitClone = new Map();
+  var pendingBootstrap = new Map();
 
   window.__himNativeEmit = function (json) {
     var e;
@@ -193,6 +195,50 @@
     }
     if (e.kind === 'exec') {
       handleExecEvent(e);
+      return;
+    }
+    if (e.kind === 'pty') {
+      if (e.type === 'data') emitPty(e.id, e.data || '');
+      else if (e.type === 'exit') emitLocal('pty:exit', e);
+      return;
+    }
+    if (e.kind === 'fsWatch') {
+      emitLocal('fs:watch', e);
+      return;
+    }
+    if (e.kind === 'storageStatus') {
+      emitLocal('storage:status', e);
+      return;
+    }
+    if (e.kind === 'gitClone') {
+      var cloneEntry = pendingGitClone.get(e.id);
+      if (e.type === 'chunk') {
+        if (cloneEntry && cloneEntry.onOutput) cloneEntry.onOutput(e.stream, e.chunk || '');
+        emitLocal('git:clone', e);
+      } else if (e.type === 'done') {
+        pendingGitClone.delete(e.id);
+        if (cloneEntry) {
+          if (e.ok) cloneEntry.resolve(e);
+          else cloneEntry.reject(new Error(e.error || 'Clone failed.'));
+        }
+        emitLocal('git:clone', e);
+      }
+      return;
+    }
+    if (e.kind === 'termuxBootstrap') {
+      var bsEntry = pendingBootstrap.get(e.id);
+      if (e.type === 'progress') {
+        if (bsEntry && bsEntry.onProgress) bsEntry.onProgress(e);
+        emitLocal('termux:bootstrap', e);
+      } else if (e.type === 'done') {
+        pendingBootstrap.delete(e.id);
+        if (bsEntry) bsEntry.resolve(e);
+        emitLocal('termux:bootstrap', e);
+      } else if (e.type === 'error') {
+        pendingBootstrap.delete(e.id);
+        if (bsEntry) bsEntry.reject(new Error(e.error || 'Bootstrap failed.'));
+        emitLocal('termux:bootstrap', e);
+      }
     }
   };
 
@@ -337,8 +383,36 @@
       var destDir = guarded(targetDir);
       return nc('fsCopy', from, destDir).path;
     },
+    duplicate: function (sourcePath) {
+      var from = guarded(sourcePath);
+      if (N.fsDuplicate) return nc('fsDuplicate', from).path;
+      return nc('fsCopy', from, dirname(from)).path;
+    },
+    stat: function (target) {
+      var file = guarded(target);
+      return nc('fsStat', file);
+    },
     trash: function (target) {
       nc('fsTrash', guarded(target));
+    },
+    delete: function (target) {
+      nc('fsTrash', guarded(target));
+    },
+    listDir: function (dirPath) {
+      return fs.readDir(dirPath);
+    },
+    createFile: function (target) {
+      return fs.create(target, 'file');
+    },
+    createDir: function (target) {
+      return fs.create(target, 'directory');
+    },
+    watchDir: function (root, cb) {
+      if (N.fsWatchStart) nc('fsWatchStart', guarded(root));
+      return on('fs:watch', function (ev) {
+        if (!cb) return;
+        cb(ev);
+      });
     },
     exists: function (target) {
       var file = guarded(target);
@@ -1519,23 +1593,48 @@
   }
 
   var ptyApi = {
-    create: function (cwd) {
+    create: function (cwd, cols, rows) {
       var id = uid('pty');
       var dir = cwd || guardRoot || DEFAULT_WORKSPACE;
-      var session = { id: id, cwd: dir, buffer: '', busy: false, runId: null, disposed: false, lastWasCR: false };
+      if (IS_NATIVE && typeof N.ptyCreate === 'function') {
+        try {
+          var res = JSON.parse(N.ptyCreate(id, dir, Number(cols) || 80, Number(rows) || 24));
+          if (res && res.ok) {
+            var sessionInfo = {
+              id: res.id || id,
+              label: res.label || 'sh',
+              cwd: res.cwd || dir,
+              shell: res.shell || '/system/bin/sh',
+              backend: res.backend || 'native-pty',
+              truePty: Boolean(res.truePty),
+              native: true,
+              disposed: false,
+            };
+            ptySessions.set(sessionInfo.id, sessionInfo);
+            return Promise.resolve(sessionInfo);
+          }
+        } catch (err) {
+          console.warn('[him] native ptyCreate failed, using fallback:', err);
+        }
+      }
+      var session = { id: id, label: 'sh', cwd: dir, buffer: '', busy: false, runId: null, disposed: false, lastWasCR: false, native: false, backend: 'pipe-fallback', truePty: false };
       ptySessions.set(id, session);
       setTimeout(function () {
         emitPty(
           id,
-          '\x1b[90mHIM+ shell on Android — /system/bin/sh + embedded Python (python3). Line-based; full-screen TUIs are not supported.\x1b[0m',
+          '\x1b[90mHIM+ shell — ' + (IS_NATIVE ? '/system/bin/sh + Termux env' : 'browser preview (no shell)') + '\x1b[0m',
         );
         ptyPrompt(session);
       }, 30);
-      return Promise.resolve({ id: id, cwd: dir, shell: '/system/bin/sh' });
+      return Promise.resolve({ id: id, label: 'sh', cwd: dir, shell: '/system/bin/sh', backend: session.backend, truePty: false });
     },
     input: function (id, data) {
       var session = ptySessions.get(id);
       if (!session || session.disposed) return Promise.resolve();
+      if (session.native && typeof N.ptyWrite === 'function') {
+        N.ptyWrite(id, String(data == null ? '' : data));
+        return Promise.resolve();
+      }
       var text = String(data == null ? '' : data);
       for (var i = 0; i < text.length; i++) {
         var ch = text.charAt(i);
@@ -1569,8 +1668,6 @@
             }
             emitPty(id, '^C');
           }
-        } else if (ch === '\x1b') {
-          // Arrow keys and other escape sequences are ignored.
         } else if (ch >= ' ') {
           session.buffer += ch;
           emitPty(id, ch);
@@ -1581,12 +1678,20 @@
     runCommand: function (id, command) {
       var session = ptySessions.get(id);
       if (!session) return Promise.reject(new Error('Terminal session not found.'));
+      if (session.native && typeof N.ptyWrite === 'function') {
+        N.ptyWrite(id, String(command) + '\r');
+        return Promise.resolve({ ok: true, interrupted: false });
+      }
       return ptyStart(session, String(command), true).then(function (result) {
         return { ok: result.code === 0, interrupted: Boolean(result.killed) };
       });
     },
     interrupt: function (id) {
       var session = ptySessions.get(id);
+      if (session && session.native && typeof N.ptySignal === 'function') {
+        N.ptySignal(id, 'INT');
+        return Promise.resolve(true);
+      }
       if (session && session.runId) {
         try {
           N.execKill(session.runId);
@@ -1597,11 +1702,19 @@
       }
       return Promise.resolve(false);
     },
-    resize: function () {
+    resize: function (id, cols, rows) {
+      var session = ptySessions.get(id);
+      if (session && session.native && typeof N.ptyResize === 'function') {
+        N.ptyResize(id, Number(cols) || 80, Number(rows) || 24);
+      }
       return Promise.resolve();
     },
     kill: function (id) {
       var session = ptySessions.get(id);
+      if (session && session.native && typeof N.ptySignal === 'function') {
+        N.ptySignal(id, 'TERM');
+        return Promise.resolve();
+      }
       if (session && session.runId) {
         try {
           N.execKill(session.runId);
@@ -1615,7 +1728,13 @@
       var session = ptySessions.get(id);
       if (session) {
         session.disposed = true;
-        if (session.runId) {
+        if (session.native && typeof N.ptyDispose === 'function') {
+          try {
+            N.ptyDispose(id);
+          } catch (error) {
+            /* ignore */
+          }
+        } else if (session.runId) {
           try {
             N.execKill(session.runId);
           } catch (error) {
@@ -1626,11 +1745,28 @@
       }
       return Promise.resolve();
     },
+    list: function () {
+      if (IS_NATIVE && typeof N.ptyList === 'function') {
+        try {
+          return Promise.resolve(JSON.parse(N.ptyList()).sessions || []);
+        } catch (e) {
+          return Promise.resolve([]);
+        }
+      }
+      var list = [];
+      ptySessions.forEach(function (s) {
+        list.push({ id: s.id, label: s.label || 'sh', cwd: s.cwd, backend: s.backend || 'pipe-fallback' });
+      });
+      return Promise.resolve(list);
+    },
     onData: function (callback) {
       ptyListeners.add(callback);
       return function () {
         ptyListeners.delete(callback);
       };
+    },
+    onExit: function (callback) {
+      return on('pty:exit', callback);
     },
   };
 
@@ -1778,13 +1914,29 @@
       },
     },
     watch: {
-      start: function () {
+      start: function (root) {
+        if (IS_NATIVE && typeof N.fsWatchStart === 'function') {
+          try {
+            N.fsWatchStart(root || guardRoot || DEFAULT_WORKSPACE);
+          } catch (e) {
+            /* ignore */
+          }
+        }
         return Promise.resolve();
       },
-      stop: function () {
+      stop: function (root) {
+        if (IS_NATIVE && typeof N.fsWatchStop === 'function') {
+          try {
+            N.fsWatchStop(root || guardRoot || DEFAULT_WORKSPACE);
+          } catch (e) {
+            /* ignore */
+          }
+        }
         return Promise.resolve();
       },
-      onChange: noopUnsub,
+      onChange: function (cb) {
+        return on('fs:watch', cb);
+      },
     },
     mcp: {
       status: function () {
@@ -1908,49 +2060,129 @@
     },
     git: {
       status: function (root) {
-        return Promise.resolve({ isRepo: false, root: root || guardRoot || '', branch: null, files: [], ahead: 0, behind: 0 });
+        var dir = root || guardRoot || DEFAULT_WORKSPACE;
+        if (IS_NATIVE && typeof N.gitStatus === 'function') {
+          try {
+            return Promise.resolve(JSON.parse(N.gitStatus(dir)));
+          } catch (e) {
+            return Promise.resolve({ isRepo: false, root: dir, branch: null, files: [], ahead: 0, behind: 0, error: String(e.message || e) });
+          }
+        }
+        return Promise.resolve({ isRepo: false, root: dir, branch: null, files: [], ahead: 0, behind: 0 });
       },
       worktree: function () {
         return gitUnavailable();
       },
-      diff: function () {
+      diff: function (root, filePath, staged) {
+        var dir = root || guardRoot || DEFAULT_WORKSPACE;
+        if (IS_NATIVE && typeof N.gitDiff === 'function') {
+          return Promise.resolve(nc('gitDiff', dir, filePath || '', Boolean(staged)));
+        }
         return gitUnavailable();
       },
-      log: function () {
+      log: function (root, limit) {
+        var dir = root || guardRoot || DEFAULT_WORKSPACE;
+        if (IS_NATIVE && typeof N.gitLog === 'function') {
+          return Promise.resolve(nc('gitLog', dir, Number(limit) || 25));
+        }
         return gitUnavailable();
       },
-      commit: function () {
+      commit: function (root, message) {
+        var dir = root || guardRoot || DEFAULT_WORKSPACE;
+        if (IS_NATIVE && typeof N.gitCommit === 'function') {
+          return Promise.resolve(nc('gitCommit', dir, String(message || '')));
+        }
         return gitUnavailable();
       },
-      stage: function () {
+      stage: function (root, paths) {
+        var dir = root || guardRoot || DEFAULT_WORKSPACE;
+        if (IS_NATIVE && typeof N.gitStage === 'function') {
+          return Promise.resolve(nc('gitStage', dir, JSON.stringify(Array.isArray(paths) ? paths : (paths ? [paths] : []))));
+        }
         return gitUnavailable();
       },
-      unstage: function () {
+      unstage: function (root, paths) {
+        var dir = root || guardRoot || DEFAULT_WORKSPACE;
+        if (IS_NATIVE && typeof N.gitUnstage === 'function') {
+          return Promise.resolve(nc('gitUnstage', dir, JSON.stringify(Array.isArray(paths) ? paths : (paths ? [paths] : []))));
+        }
         return gitUnavailable();
       },
-      discard: function () {
+      discard: function (root, filePath) {
+        var dir = root || guardRoot || DEFAULT_WORKSPACE;
+        if (IS_NATIVE && typeof N.gitDiscard === 'function') {
+          return Promise.resolve(nc('gitDiscard', dir, String(filePath || '')));
+        }
         return gitUnavailable();
       },
-      showFile: function () {
+      showFile: function (root, ref, filePath) {
+        var dir = root || guardRoot || DEFAULT_WORKSPACE;
+        if (IS_NATIVE && typeof N.gitShowFile === 'function') {
+          return Promise.resolve(nc('gitShowFile', dir, String(ref || 'HEAD'), String(filePath || '')));
+        }
         return gitUnavailable();
       },
-      branches: function () {
+      branches: function (root) {
+        var dir = root || guardRoot || DEFAULT_WORKSPACE;
+        if (IS_NATIVE && typeof N.gitBranches === 'function') {
+          try {
+            var res = JSON.parse(N.gitBranches(dir));
+            return Promise.resolve(res && res.ok ? (res.branches || []) : []);
+          } catch (e) {
+            return Promise.resolve([]);
+          }
+        }
         return Promise.resolve([]);
       },
-      checkout: function () {
+      checkout: function (root, branch, create) {
+        var dir = root || guardRoot || DEFAULT_WORKSPACE;
+        if (IS_NATIVE && typeof N.gitCheckout === 'function') {
+          return Promise.resolve(nc('gitCheckout', dir, String(branch || ''), Boolean(create)));
+        }
         return gitUnavailable();
       },
-      pull: function () {
+      pull: function (root, patKey) {
+        var dir = root || guardRoot || DEFAULT_WORKSPACE;
+        if (IS_NATIVE && typeof N.gitPull === 'function') {
+          return Promise.resolve(nc('gitPull', dir, String(patKey || '')));
+        }
         return gitUnavailable();
       },
-      push: function () {
+      push: function (root, patKey) {
+        var dir = root || guardRoot || DEFAULT_WORKSPACE;
+        if (IS_NATIVE && typeof N.gitPush === 'function') {
+          return Promise.resolve(nc('gitPush', dir, String(patKey || '')));
+        }
         return gitUnavailable();
       },
-      stash: function () {
+      stash: function (root) {
+        var dir = root || guardRoot || DEFAULT_WORKSPACE;
+        if (IS_NATIVE && typeof N.gitStash === 'function') {
+          return Promise.resolve(nc('gitStash', dir));
+        }
         return gitUnavailable();
       },
-      stashPop: function () {
+      stashPop: function (root) {
+        var dir = root || guardRoot || DEFAULT_WORKSPACE;
+        if (IS_NATIVE && typeof N.gitStashPop === 'function') {
+          return Promise.resolve(nc('gitStashPop', dir));
+        }
         return gitUnavailable();
+      },
+      clone: function (url, targetDirName, patKey, sshKeyName, onOutput) {
+        if (!IS_NATIVE || typeof N.gitCloneAsync !== 'function') {
+          return gitUnavailable('git clone');
+        }
+        return new Promise(function (resolve, reject) {
+          var id = uid('clone');
+          pendingGitClone.set(id, { resolve: resolve, reject: reject, onOutput: onOutput });
+          try {
+            N.gitCloneAsync(id, String(url || ''), String(targetDirName || ''), String(patKey || ''), String(sshKeyName || ''));
+          } catch (e) {
+            pendingGitClone.delete(id);
+            reject(e);
+          }
+        });
       },
     },
     exec: {
@@ -2215,6 +2447,226 @@
     update: stub.update,
     cliAgent: stub.cliAgent,
     jupyter: stub.jupyter,
+    storage: {
+      status: function () {
+        if (IS_NATIVE && typeof N.storageStatus === 'function') {
+          try {
+            return Promise.resolve(JSON.parse(N.storageStatus()));
+          } catch (e) {
+            return Promise.resolve({ ok: false, allFilesAccess: false, roots: [] });
+          }
+        }
+        return Promise.resolve({
+          ok: true,
+          allFilesAccess: true,
+          home: '/him',
+          projects: '/him/projects',
+          workspace: '/him/workspace',
+          externalRoot: '/him/storage',
+          roots: [
+            { id: 'projects', label: 'Projects (~)', path: '/him/projects', accessible: true },
+            { id: 'legacy', label: 'Workspace', path: '/him/workspace', accessible: true },
+          ],
+        });
+      },
+      requestAllFilesAccess: function () {
+        if (IS_NATIVE && typeof N.requestAllFilesAccess === 'function') {
+          return Promise.resolve(JSON.parse(N.requestAllFilesAccess()));
+        }
+        return Promise.resolve({ ok: true, launched: false, allFilesAccess: true });
+      },
+      onStatusChange: function (cb) {
+        return on('storage:status', cb);
+      },
+    },
+    termux: {
+      status: function () {
+        if (IS_NATIVE && typeof N.termuxStatus === 'function') {
+          try {
+            return Promise.resolve(JSON.parse(N.termuxStatus()));
+          } catch (e) {
+            return Promise.resolve({ ok: false, bootstrapInstalled: false, gitAvailable: false });
+          }
+        }
+        return Promise.resolve({
+          ok: true,
+          arch: 'web',
+          bootstrapInstalled: false,
+          gitAvailable: false,
+          bridgeEnabled: false,
+          bridgeUrl: 'http://127.0.0.1:7681',
+          shell: 'browser-preview',
+        });
+      },
+      installBootstrap: function (customUrl, onProgress) {
+        if (!IS_NATIVE || typeof N.termuxInstallBootstrapAsync !== 'function') {
+          return unavailable('Termux bootstrap installer');
+        }
+        return new Promise(function (resolve, reject) {
+          var id = uid('bs');
+          pendingBootstrap.set(id, { resolve: resolve, reject: reject, onProgress: onProgress });
+          try {
+            N.termuxInstallBootstrapAsync(id, customUrl || '');
+          } catch (e) {
+            pendingBootstrap.delete(id);
+            reject(e);
+          }
+        });
+      },
+      setBridge: function (enabled, url, token) {
+        if (IS_NATIVE && typeof N.termuxSetBridge === 'function') {
+          return Promise.resolve(nc('termuxSetBridge', Boolean(enabled), String(url || ''), token == null ? null : String(token)));
+        }
+        return Promise.resolve({ ok: true, bridgeEnabled: Boolean(enabled), bridgeUrl: url || 'http://127.0.0.1:7681' });
+      },
+      testBridge: function () {
+        if (IS_NATIVE && typeof N.termuxTestBridge === 'function') {
+          try {
+            return Promise.resolve(JSON.parse(N.termuxTestBridge()));
+          } catch (e) {
+            return Promise.resolve({ ok: false, error: String(e.message || e) });
+          }
+        }
+        return Promise.resolve({ ok: false, error: 'Bridge unavailable in browser preview.' });
+      },
+    },
+    keystore: {
+      set: function (key, value) {
+        if (IS_NATIVE && typeof N.keystoreSet === 'function') {
+          return Promise.resolve(nc('keystoreSet', String(key), String(value)));
+        }
+        try {
+          localStorage.setItem('him.ks.' + key, String(value));
+        } catch (e) { /* ignore */ }
+        return Promise.resolve({ ok: true });
+      },
+      has: function (key) {
+        if (IS_NATIVE && typeof N.keystoreHas === 'function') {
+          try {
+            return Promise.resolve(Boolean(JSON.parse(N.keystoreHas(String(key))).exists));
+          } catch (e) {
+            return Promise.resolve(false);
+          }
+        }
+        return Promise.resolve(localStorage.getItem('him.ks.' + key) !== null);
+      },
+      delete: function (key) {
+        if (IS_NATIVE && typeof N.keystoreDelete === 'function') {
+          N.keystoreDelete(String(key));
+        } else {
+          localStorage.removeItem('him.ks.' + key);
+        }
+        return Promise.resolve({ ok: true });
+      },
+      list: function () {
+        if (IS_NATIVE && typeof N.keystoreList === 'function') {
+          try {
+            return Promise.resolve(JSON.parse(N.keystoreList()).keys || []);
+          } catch (e) {
+            return Promise.resolve([]);
+          }
+        }
+        var keys = [];
+        for (var i = 0; i < localStorage.length; i++) {
+          var k = localStorage.key(i);
+          if (k && k.indexOf('him.ks.') === 0) keys.push(k.slice(7));
+        }
+        return Promise.resolve(keys);
+      },
+    },
+    workspaces: {
+      listRecent: function () {
+        var recent = [];
+        try {
+          recent = JSON.parse(localStorage.getItem('him.recentWorkspaces') || '[]');
+        } catch (e) {
+          recent = [];
+        }
+        if (!Array.isArray(recent)) recent = [];
+        // Merge ~/projects entries when native
+        if (IS_NATIVE && typeof N.listProjects === 'function') {
+          try {
+            var res = JSON.parse(N.listProjects());
+            var projects = res && res.ok ? (res.projects || []) : [];
+            var map = {};
+            recent.forEach(function (r) { if (r && r.path) map[r.path] = r; });
+            projects.forEach(function (p) {
+              if (!map[p.path]) {
+                map[p.path] = {
+                  name: p.name,
+                  path: p.path,
+                  isRepo: Boolean(p.isRepo),
+                  branch: p.branch || null,
+                  modifiedCount: p.modifiedCount || 0,
+                  lastOpened: p.lastModified || Date.now(),
+                };
+              } else {
+                map[p.path].isRepo = Boolean(p.isRepo);
+                map[p.path].branch = p.branch || map[p.path].branch || null;
+                map[p.path].modifiedCount = p.modifiedCount || 0;
+              }
+            });
+            recent = Object.keys(map).map(function (k) { return map[k]; });
+          } catch (e) { /* ignore */ }
+        }
+        if (recent.length === 0) {
+          recent.push({ name: 'workspace', path: DEFAULT_WORKSPACE, isRepo: false, branch: null, modifiedCount: 0, lastOpened: Date.now() });
+        }
+        recent.sort(function (a, b) { return (b.lastOpened || 0) - (a.lastOpened || 0); });
+        return Promise.resolve(recent);
+      },
+      summary: function (path) {
+        if (IS_NATIVE && typeof N.workspaceSummary === 'function') {
+          try {
+            return Promise.resolve(JSON.parse(N.workspaceSummary(String(path))));
+          } catch (e) { /* fallback */ }
+        }
+        return Promise.resolve({ ok: true, path: path, exists: true, isRepo: false, branch: null, modifiedCount: 0 });
+      },
+      setCurrent: function (path) {
+        var target = String(path || DEFAULT_WORKSPACE);
+        var cfg = readConfig();
+        cfg.lastWorkspace = target;
+        localStorage.setItem(CONFIG_KEY, JSON.stringify(cfg));
+        guardRoot = normalizeAbsolute(target);
+        // Record in recent workspaces
+        var recent = [];
+        try {
+          recent = JSON.parse(localStorage.getItem('him.recentWorkspaces') || '[]');
+        } catch (e) { recent = []; }
+        if (!Array.isArray(recent)) recent = [];
+        recent = recent.filter(function (r) { return r && r.path !== target; });
+        recent.unshift({
+          name: basename(target) || 'workspace',
+          path: target,
+          lastOpened: Date.now(),
+          branch: null,
+          modifiedCount: 0,
+        });
+        localStorage.setItem('him.recentWorkspaces', JSON.stringify(recent.slice(0, 25)));
+        emitLocal('workspace:change', { path: target });
+        return Promise.resolve({ ok: true, path: target });
+      },
+      getState: function (path) {
+        var key = 'him.wsState.' + String(path || readCurrentWorkspace());
+        try {
+          return JSON.parse(localStorage.getItem(key) || '{}') || {};
+        } catch (e) {
+          return {};
+        }
+      },
+      saveState: function (path, state) {
+        var key = 'him.wsState.' + String(path || readCurrentWorkspace());
+        try {
+          var prev = JSON.parse(localStorage.getItem(key) || '{}') || {};
+          var merged = Object.assign({}, prev, state || {});
+          localStorage.setItem(key, JSON.stringify(merged));
+        } catch (e) { /* ignore */ }
+      },
+      onChange: function (cb) {
+        return on('workspace:change', cb);
+      },
+    },
     window: {
       minimize: function () {},
       maximize: function () {},

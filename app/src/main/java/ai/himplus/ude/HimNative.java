@@ -75,12 +75,70 @@ public class HimNative {
     private final Map<String, HttpURLConnection> activeStreams = new ConcurrentHashMap<>();
     private final Map<String, Boolean> abortedStreams = new ConcurrentHashMap<>();
 
+    private final StorageManagerHelper storage;
+    private final CredentialStore credentials;
+    private final TermuxEnvManager termux;
+    private final GitRunner gitRunner;
+    private final PtySessionManager ptyManager;
+
     HimNative(Activity activity, WebView webView) {
         this.activity = activity;
         this.webView = webView;
         // Belt and braces alongside the per-request "Connection: close" header.
         System.setProperty("http.keepAlive", "false");
+        this.storage = new StorageManagerHelper(activity);
+        this.credentials = new CredentialStore(activity);
+        this.termux = new TermuxEnvManager(activity, storage, credentials);
+        this.gitRunner = new GitRunner(storage, termux, credentials);
+        this.ptyManager = new PtySessionManager(storage, termux, new PtySessionManager.EventCallback() {
+            @Override
+            public void onData(String sessionId, String data) {
+                try {
+                    JSONObject e = new JSONObject();
+                    e.put("kind", "pty");
+                    e.put("id", sessionId);
+                    e.put("type", "data");
+                    e.put("data", data);
+                    emit(e);
+                } catch (Exception ignored) {
+                }
+            }
+
+            @Override
+            public void onExit(String sessionId, int code) {
+                try {
+                    JSONObject e = new JSONObject();
+                    e.put("kind", "pty");
+                    e.put("id", sessionId);
+                    e.put("type", "exit");
+                    e.put("code", code);
+                    emit(e);
+                } catch (Exception ignored) {
+                }
+            }
+        });
         ensureStorage();
+    }
+
+    public void cleanup() {
+        try {
+            storage.stopAllWatches();
+        } catch (Exception ignored) {
+        }
+        try {
+            ptyManager.disposeAll();
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void onPermissionResult() {
+        storage.ensureStorageSymlink();
+        try {
+            JSONObject e = storage.getStatusJson();
+            e.put("kind", "storageStatus");
+            emit(e);
+        } catch (Exception ignored) {
+        }
     }
 
     /**
@@ -108,12 +166,8 @@ public class HimNative {
     }
 
     private void ensureStorage() {
+        storage.ensureLayout();
         File ws = workspaceDir();
-        File att = attachmentsDir();
-        //noinspection ResultOfMethodCallIgnored
-        ws.mkdirs();
-        //noinspection ResultOfMethodCallIgnored
-        att.mkdirs();
         String[] existing = ws.list();
         if (existing == null || existing.length == 0) {
             seedWorkspace(ws);
@@ -182,48 +236,20 @@ public class HimNative {
         }
     }
 
-    /** Maps a virtual path (/him/workspace/... or /him/attachments/...) to a contained File. */
+    /** Maps virtual (/him/...), tilde (~/...), and real POSIX paths via StorageManagerHelper. */
     private File resolve(String virtualPath) throws IOException {
-        if (virtualPath == null) throw new IOException("Path is required.");
-        String p = virtualPath.trim().replace('\\', '/');
-        while (p.contains("//")) p = p.replace("//", "/");
-        if (!p.startsWith("/him/")) {
-            throw new IOException("Access outside the app workspace is blocked: " + virtualPath
-                    + ". HIM+ on Android can only open folders inside /him/workspace.");
-        }
-        String rest = p.substring("/him/".length());
-        String[] segs = rest.split("/");
-        if (segs.length == 0 || segs[0].isEmpty()) throw new IOException("Path is required.");
-        File base;
-        if (segs[0].equals("workspace")) {
-            base = workspaceDir();
-        } else if (segs[0].equals("attachments")) {
-            base = attachmentsDir();
-        } else {
-            throw new IOException("Access outside the app workspace is blocked: " + virtualPath);
-        }
-        File target = base;
-        for (int i = 1; i < segs.length; i++) {
-            String s = segs[i];
-            if (s.isEmpty() || s.equals(".")) continue;
-            if (s.equals("..")) throw new IOException("Path traversal is not allowed: " + virtualPath);
-            target = new File(target, s);
-        }
-        String baseCanon = base.getCanonicalPath();
-        String targetCanon = target.getCanonicalPath();
-        if (!targetCanon.equals(baseCanon) && !targetCanon.startsWith(baseCanon + File.separator)) {
-            throw new IOException("Access outside the app workspace is blocked: " + virtualPath);
-        }
-        return target;
+        return storage.resolve(virtualPath);
     }
 
     private String toVirtual(File file, String bucket) throws IOException {
-        File base = bucket.equals("attachments") ? attachmentsDir() : workspaceDir();
-        String baseCanon = base.getCanonicalPath();
-        String canon = file.getCanonicalPath();
-        String rel = canon.equals(baseCanon) ? "" : canon.substring(baseCanon.length() + 1);
-        rel = rel.replace(File.separatorChar, '/');
-        return "/him/" + bucket + (rel.isEmpty() ? "" : "/" + rel);
+        if ("attachments".equals(bucket)) {
+            File base = attachmentsDir();
+            String baseCanon = base.getCanonicalPath();
+            String canon = file.getCanonicalPath();
+            String rel = canon.equals(baseCanon) ? "" : canon.substring(baseCanon.length() + 1);
+            return "/him/attachments" + (rel.isEmpty() ? "" : "/" + rel.replace(File.separatorChar, '/'));
+        }
+        return storage.toDisplayPath(file);
     }
 
     private static String fail(String message) {
@@ -873,7 +899,9 @@ public class HimNative {
 
     private ExecOutcome runStep(String runId, String command, String dir, int timeoutMs) {
         String tail = pythonCommandTail(command);
-        if (tail != null) return runPythonCapture(runId, tail, dir);
+        if (tail != null && termux.findExecutable("python3") == null) {
+            return runPythonCapture(runId, tail, dir);
+        }
         return runShellCapture(runId, command, dir, timeoutMs);
     }
 
@@ -977,21 +1005,12 @@ public class HimNative {
     private ExecOutcome runShellCapture(String runId, String command, String dir, int timeoutMs) {
         ExecOutcome outcome = new ExecOutcome();
         try {
-            ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", command);
+            String shell = termux.preferredShell();
+            ProcessBuilder pb = new ProcessBuilder(shell, "-c", command);
             pb.directory(new File(dir));
             Map<String, String> env = pb.environment();
             env.clear();
-            env.put("PATH", "/system/bin:/system/xbin:/product/bin:/vendor/bin");
-            File home = new File(activity.getFilesDir(), "home");
-            //noinspection ResultOfMethodCallIgnored
-            home.mkdirs();
-            env.put("HOME", home.getAbsolutePath());
-            env.put("TMPDIR", activity.getCacheDir().getAbsolutePath());
-            env.put("PWD", dir);
-            env.put("LANG", "en_US.UTF-8");
-            env.put("TERM", "dumb");
-            String androidRoot = System.getenv("ANDROID_ROOT");
-            env.put("ANDROID_ROOT", androidRoot == null ? "/system" : androidRoot);
+            env.putAll(termux.buildEnv(dir));
             Process process = pb.start();
             activeProcesses.put(runId, process);
             try {
@@ -1334,9 +1353,368 @@ public class HimNative {
             out.put("sdkInt", Build.VERSION.SDK_INT);
             out.put("model", Build.MANUFACTURER + " " + Build.MODEL);
             out.put("filesDir", activity.getFilesDir().getAbsolutePath());
+            out.put("homeDir", storage.homeDir().getAbsolutePath());
+            out.put("projectsDir", storage.projectsDir().getAbsolutePath());
+            out.put("prefixDir", storage.prefixDir().getAbsolutePath());
+            out.put("allFilesAccess", storage.hasAllFilesAccess());
+            out.put("truePtyAvailable", PtyBridge.isAvailable());
+            out.put("gitAvailable", gitRunner.isGitAvailable());
         } catch (Exception ignored) {
         }
         return out.toString();
+    }
+
+    // ------------------------------------------------------------------ dual-root storage & watcher
+
+    @JavascriptInterface
+    public String storageStatus() {
+        return storage.getStatusJson().toString();
+    }
+
+    @JavascriptInterface
+    public String requestAllFilesAccess() {
+        boolean launched = storage.requestAllFilesAccess();
+        JSONObject o = ok();
+        try {
+            o.put("launched", launched);
+            o.put("allFilesAccess", storage.hasAllFilesAccess());
+        } catch (Exception ignored) {
+        }
+        return o.toString();
+    }
+
+    @JavascriptInterface
+    public String fsDuplicate(String sourcePath) {
+        try {
+            File from = resolve(sourcePath);
+            if (!from.exists()) return fail("Duplicate failed: \"" + sourcePath + "\" does not exist.");
+            File parent = from.getParentFile();
+            if (parent == null) return fail("Cannot duplicate root directory.");
+            return fsCopy(sourcePath, storage.toDisplayPath(parent));
+        } catch (Exception e) {
+            return fail(friendly(e, "Duplicate", sourcePath));
+        }
+    }
+
+    @JavascriptInterface
+    public String fsWatchStart(String rootPath) {
+        try {
+            storage.startWatch(rootPath, (root, path, event) -> {
+                try {
+                    JSONObject e = new JSONObject();
+                    e.put("kind", "fsWatch");
+                    e.put("root", root);
+                    e.put("path", path);
+                    e.put("event", event);
+                    emit(e);
+                } catch (Exception ignored) {
+                }
+            });
+            return ok().toString();
+        } catch (Exception e) {
+            return fail(e.getMessage() == null ? "Watch failed." : e.getMessage());
+        }
+    }
+
+    @JavascriptInterface
+    public String fsWatchStop(String rootPath) {
+        storage.stopWatch(rootPath);
+        return ok().toString();
+    }
+
+    @JavascriptInterface
+    public String listProjects() {
+        try {
+            File projects = storage.projectsDir();
+            //noinspection ResultOfMethodCallIgnored
+            projects.mkdirs();
+            File[] children = projects.listFiles();
+            JSONArray list = new JSONArray();
+            if (children != null) {
+                Arrays.sort(children, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+                for (File child : children) {
+                    if (!child.isDirectory() || child.getName().startsWith(".")) continue;
+                    JSONObject item = new JSONObject();
+                    item.put("name", child.getName());
+                    item.put("path", storage.toDisplayPath(child));
+                    item.put("absPath", child.getAbsolutePath());
+                    item.put("lastModified", child.lastModified());
+                    JSONObject gitSum = gitRunner.repoSummary(child);
+                    item.put("isRepo", gitSum.optBoolean("isRepo"));
+                    item.put("branch", gitSum.opt("branch"));
+                    item.put("modifiedCount", gitSum.optInt("modifiedCount", 0));
+                    list.put(item);
+                }
+            }
+            JSONObject out = ok();
+            out.put("projects", list);
+            return out.toString();
+        } catch (Exception e) {
+            return fail(e.getMessage() == null ? "Failed to list projects." : e.getMessage());
+        }
+    }
+
+    @JavascriptInterface
+    public String workspaceSummary(String path) {
+        try {
+            File dir = resolve(path);
+            JSONObject out = ok();
+            out.put("path", path);
+            out.put("exists", dir.exists() && dir.isDirectory());
+            if (dir.exists() && dir.isDirectory()) {
+                JSONObject gitSum = gitRunner.repoSummary(dir);
+                out.put("isRepo", gitSum.optBoolean("isRepo"));
+                out.put("branch", gitSum.opt("branch"));
+                out.put("modifiedCount", gitSum.optInt("modifiedCount", 0));
+                out.put("lastModified", dir.lastModified());
+            }
+            return out.toString();
+        } catch (Exception e) {
+            return fail(e.getMessage());
+        }
+    }
+
+    // ------------------------------------------------------------------ Android Keystore vault
+
+    @JavascriptInterface
+    public String keystoreSet(String key, String value) {
+        try {
+            credentials.put(key, value);
+            return ok().toString();
+        } catch (Exception e) {
+            return fail(e.getMessage() == null ? "Keystore error." : e.getMessage());
+        }
+    }
+
+    @JavascriptInterface
+    public String keystoreHas(String key) {
+        JSONObject o = ok();
+        try {
+            o.put("exists", credentials.contains(key));
+        } catch (Exception ignored) {
+        }
+        return o.toString();
+    }
+
+    @JavascriptInterface
+    public String keystoreDelete(String key) {
+        credentials.delete(key);
+        return ok().toString();
+    }
+
+    @JavascriptInterface
+    public String keystoreList() {
+        JSONObject o = ok();
+        try {
+            o.put("keys", credentials.listKeys());
+        } catch (Exception ignored) {
+        }
+        return o.toString();
+    }
+
+    // ------------------------------------------------------------------ Git operations
+
+    @JavascriptInterface
+    public String gitStatus(String rootPath) {
+        return gitRunner.status(rootPath).toString();
+    }
+
+    @JavascriptInterface
+    public String gitBranches(String rootPath) {
+        return gitRunner.branches(rootPath).toString();
+    }
+
+    @JavascriptInterface
+    public String gitCheckout(String rootPath, String branch, boolean create) {
+        return gitRunner.checkout(rootPath, branch, create).toString();
+    }
+
+    @JavascriptInterface
+    public String gitStage(String rootPath, String pathsJson) {
+        return gitRunner.stage(rootPath, parseStringArray(pathsJson)).toString();
+    }
+
+    @JavascriptInterface
+    public String gitUnstage(String rootPath, String pathsJson) {
+        return gitRunner.unstage(rootPath, parseStringArray(pathsJson)).toString();
+    }
+
+    @JavascriptInterface
+    public String gitDiscard(String rootPath, String filePath) {
+        return gitRunner.discard(rootPath, filePath).toString();
+    }
+
+    @JavascriptInterface
+    public String gitDiff(String rootPath, String filePath, boolean staged) {
+        return gitRunner.diff(rootPath, filePath, staged).toString();
+    }
+
+    @JavascriptInterface
+    public String gitShowFile(String rootPath, String ref, String filePath) {
+        return gitRunner.showFile(rootPath, ref, filePath).toString();
+    }
+
+    @JavascriptInterface
+    public String gitCommit(String rootPath, String message) {
+        return gitRunner.commit(rootPath, message).toString();
+    }
+
+    @JavascriptInterface
+    public String gitLog(String rootPath, int limit) {
+        return gitRunner.log(rootPath, limit).toString();
+    }
+
+    @JavascriptInterface
+    public String gitPull(String rootPath, String patKey) {
+        return gitRunner.pull(rootPath, patKey).toString();
+    }
+
+    @JavascriptInterface
+    public String gitPush(String rootPath, String patKey) {
+        return gitRunner.push(rootPath, patKey).toString();
+    }
+
+    @JavascriptInterface
+    public String gitStash(String rootPath) {
+        return gitRunner.stash(rootPath).toString();
+    }
+
+    @JavascriptInterface
+    public String gitStashPop(String rootPath) {
+        return gitRunner.stashPop(rootPath).toString();
+    }
+
+    @JavascriptInterface
+    public void gitCloneAsync(String id, String url, String targetDirName, String patKey, String sshKeyName) {
+        new Thread(() -> {
+            JSONObject res = gitRunner.cloneRepo(url, targetDirName, patKey, sshKeyName, (stream, chunk) -> {
+                try {
+                    JSONObject e = new JSONObject();
+                    e.put("kind", "gitClone");
+                    e.put("id", id);
+                    e.put("type", "chunk");
+                    e.put("stream", stream);
+                    e.put("chunk", chunk);
+                    emit(e);
+                } catch (Exception ignored) {
+                }
+            });
+            try {
+                res.put("kind", "gitClone");
+                res.put("id", id);
+                res.put("type", "done");
+                emit(res);
+            } catch (Exception ignored) {
+            }
+        }, "him-git-clone-" + id).start();
+    }
+
+    private static List<String> parseStringArray(String json) {
+        List<String> list = new ArrayList<>();
+        if (json == null || json.trim().isEmpty()) return list;
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                list.add(arr.getString(i));
+            }
+        } catch (Exception ignored) {
+        }
+        return list;
+    }
+
+    // ------------------------------------------------------------------ Termux userland & bridge
+
+    @JavascriptInterface
+    public String termuxStatus() {
+        return termux.getStatusJson().toString();
+    }
+
+    @JavascriptInterface
+    public void termuxInstallBootstrapAsync(String id, String customUrl) {
+        new Thread(() -> {
+            try {
+                termux.installBootstrap(customUrl, (stage, message, percent) -> {
+                    try {
+                        JSONObject e = new JSONObject();
+                        e.put("kind", "termuxBootstrap");
+                        e.put("id", id);
+                        e.put("type", "progress");
+                        e.put("stage", stage);
+                        e.put("message", message);
+                        e.put("percent", percent);
+                        emit(e);
+                    } catch (Exception ignored) {
+                    }
+                });
+                JSONObject done = termux.getStatusJson();
+                done.put("kind", "termuxBootstrap");
+                done.put("id", id);
+                done.put("type", "done");
+                emit(done);
+            } catch (Exception ex) {
+                try {
+                    JSONObject err = new JSONObject();
+                    err.put("kind", "termuxBootstrap");
+                    err.put("id", id);
+                    err.put("type", "error");
+                    err.put("error", ex.getMessage() == null ? "Bootstrap failed." : ex.getMessage());
+                    emit(err);
+                } catch (Exception ignored) {
+                }
+            }
+        }, "him-termux-bootstrap-" + id).start();
+    }
+
+    @JavascriptInterface
+    public String termuxSetBridge(boolean enabled, String url, String token) {
+        try {
+            termux.setBridgeConfig(enabled, url, token);
+            return termux.getStatusJson().toString();
+        } catch (Exception e) {
+            return fail(e.getMessage());
+        }
+    }
+
+    @JavascriptInterface
+    public String termuxTestBridge() {
+        return termux.testBridgeConnection().toString();
+    }
+
+    // ------------------------------------------------------------------ Multi-session PTY
+
+    @JavascriptInterface
+    public String ptyCreate(String id, String cwd, int cols, int rows) {
+        return ptyManager.createSession(id, cwd, cols, rows).toString();
+    }
+
+    @JavascriptInterface
+    public void ptyWrite(String id, String data) {
+        ptyManager.write(id, data);
+    }
+
+    @JavascriptInterface
+    public void ptyResize(String id, int cols, int rows) {
+        ptyManager.resize(id, cols, rows);
+    }
+
+    @JavascriptInterface
+    public void ptySignal(String id, String signalName) {
+        ptyManager.sendSignal(id, signalName);
+    }
+
+    @JavascriptInterface
+    public void ptyDispose(String id) {
+        ptyManager.dispose(id);
+    }
+
+    @JavascriptInterface
+    public String ptyList() {
+        JSONObject o = ok();
+        try {
+            o.put("sessions", ptyManager.listSessions());
+        } catch (Exception ignored) {
+        }
+        return o.toString();
     }
 
     @JavascriptInterface

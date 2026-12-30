@@ -34,6 +34,7 @@ public class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQUEST = 1001;
 
     private WebView webView;
+    private HimNative bridge;
     private ValueCallback<Uri[]> filePathCallback;
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -124,7 +125,7 @@ public class MainActivity extends Activity {
 
         // The embedded CPython runtime (Chaquopy) is booted lazily by HimNative
         // on the first `python3` command, so app launch stays fast.
-        HimNative bridge = new HimNative(this, webView);
+        bridge = new HimNative(this, webView);
         webView.addJavascriptInterface(bridge, "HimNative");
 
         webView.loadUrl(START_URL);
@@ -132,6 +133,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == StorageManagerHelper.REQ_ALL_FILES_ACCESS) {
+            if (bridge != null) bridge.onPermissionResult();
+            return;
+        }
         if (requestCode == FILE_CHOOSER_REQUEST) {
             if (filePathCallback == null) return;
             Uri[] results = null;
@@ -154,6 +159,15 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        if (requestCode == StorageManagerHelper.REQ_LEGACY_STORAGE) {
+            if (bridge != null) bridge.onPermissionResult();
+            return;
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+    }
+
+    @Override
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
@@ -166,6 +180,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (webView != null) webView.onResume();
+        if (bridge != null) bridge.onPermissionResult();
     }
 
     @Override
@@ -176,6 +191,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (bridge != null) {
+            bridge.cleanup();
+            bridge = null;
+        }
         if (webView != null) {
             webView.removeJavascriptInterface("HimNative");
             webView.destroy();

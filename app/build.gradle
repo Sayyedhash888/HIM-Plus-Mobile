@@ -3,6 +3,21 @@ plugins {
     id 'com.chaquo.python'
 }
 
+def hasNdk = false
+def sdkDirProp = null
+if (rootProject.file('local.properties').exists()) {
+    def lp = new Properties()
+    rootProject.file('local.properties').withInputStream { lp.load(it) }
+    sdkDirProp = lp.getProperty('sdk.dir')
+}
+def effectiveSdkDir = sdkDirProp ?: System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
+if (effectiveSdkDir) {
+    def ndkFolder = new File(effectiveSdkDir, 'ndk')
+    def ndkBundle = new File(effectiveSdkDir, 'ndk-bundle')
+    hasNdk = (ndkFolder.exists() && ndkFolder.list()?.length > 0) || ndkBundle.exists()
+}
+def termuxCompat = project.hasProperty('termuxCompat') && project.property('termuxCompat').toString().toBoolean()
+
 android {
     namespace 'ai.himplus.ude'
     compileSdk 34
@@ -10,13 +25,29 @@ android {
     defaultConfig {
         applicationId 'ai.himplus.ude'
         minSdk 26
-        targetSdk 34
-        versionCode 309
-        versionName '0.3.9'
+        // Use -PtermuxCompat=true to build with targetSdk 28 for unrestricted $PREFIX/bin execve on Android 10+.
+        targetSdk termuxCompat ? 28 : 34
+        versionCode 400
+        versionName '0.4.0'
         resourceConfigurations += ['en']
         ndk {
             // Phones (arm64) + the x86_64 emulator used for verification.
             abiFilters 'arm64-v8a', 'x86_64'
+        }
+        if (hasNdk) {
+            externalNativeBuild {
+                cmake {
+                    cFlags '-O2', '-Wall'
+                }
+            }
+        }
+    }
+
+    if (hasNdk) {
+        externalNativeBuild {
+            cmake {
+                path file('src/main/jni/CMakeLists.txt')
+            }
         }
     }
 
@@ -54,8 +85,11 @@ android {
 
 chaquopy {
     defaultConfig {
-        // Host Python used at build time to resolve pip packages (stdlib only here).
-        buildPython "C:/Users/USER/.workbuddy-ai/binaries/python/versions/3.13.12/python.exe"
+        def hostPy = System.getenv('CHAQUOPY_BUILD_PYTHON')
+        if (!hostPy) {
+            hostPy = System.getProperty('os.name').toLowerCase().contains('win') ? 'python' : 'python3'
+        }
+        buildPython hostPy
         pip {
             // No third-party packages: CPython + the standard library is what
             // the runner needs. Add e.g. "numpy" here to extend it.
