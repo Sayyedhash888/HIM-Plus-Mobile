@@ -1,0 +1,17 @@
+# Gradle / Android build outputs
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Generated: synced from the upstream renderer by sync-web.mjs
+app/src/main/assets/www/
+
+# OS noise
+.DS_Store
+Thumbs.db

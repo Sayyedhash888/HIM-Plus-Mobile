@@ -1,0 +1,73 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+android {
+    namespace 'ai.himplus.ude'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'ai.himplus.ude'
+        minSdk 26
+        targetSdk 34
+        versionCode 309
+        versionName '0.3.9'
+        resourceConfigurations += ['en']
+        ndk {
+            // Phones (arm64) + the x86_64 emulator used for verification.
+            abiFilters 'arm64-v8a', 'x86_64'
+        }
+    }
+
+    signingConfigs {
+        release {
+            storeFile file('../keystore/him-plus-release.jks')
+            storePassword 'himplus-android'
+            keyAlias 'himplus'
+            keyPassword 'himplus-android'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig signingConfigs.release
+        }
+        debug {
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packaging {
+        resources {
+            excludes += ['META-INF/**']
+        }
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        // Host Python used at build time to resolve pip packages (stdlib only here).
+        buildPython "C:/Users/USER/.workbuddy-ai/binaries/python/versions/3.13.12/python.exe"
+        pip {
+            // No third-party packages: CPython + the standard library is what
+            // the runner needs. Add e.g. "numpy" here to extend it.
+        }
+    }
+    sourceSets {
+        main {
+            srcDir "src/main/python"
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.11.0'
+}
