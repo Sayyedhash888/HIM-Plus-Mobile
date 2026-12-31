@@ -61,13 +61,15 @@ directly via `~/storage`.
 | Portrait mobile UI | ✅ Single 44dp top bar, left-edge swipe overlay drawer (≥44×44dp targets), 3-detent terminal bottom sheet (Collapsed / 45% / 90%), dockable extra-keys bar above keyboard (sticky `Ctrl`/`Alt` + swipe-up symbols), floating selection bar & pinch zoom |
 | Agent chat & providers | ✅ Streaming SSE, reasoning deltas, tool calls, approval gates, auto-compaction, model fallback over native `HttpURLConnection` (no CORS) |
 | File tools & watcher | ✅ `readFile`, `writeFile`, `create`, `rename`, `duplicate`, `delete`, `stat`, `listDir`, `search`, plus `FileObserver` watching |
+| GitHub Copilot (inline) | ✅ Native GitHub OAuth device flow (Keystore-encrypted token storage) + direct HTTPS inline ghost-text completions (no Node.js required) |
 | Python 3 | ✅ Uses Termux `$PREFIX/bin/python3` when installed, or falls back to embedded CPython 3.8 (Chaquopy) |
 | Notebook cells (`.ipynb`) | ✅ Execute in embedded Python (stdout / stderr / tracebacks) |
 
-### Desktop-only (answers with a clear "not available in the Android build" result)
+### Desktop-only / removed on Android
 
 - **C/C++ compilation** (`prepareRun`, `checkSyntax`) and game-project runners — no clang toolchain is bundled by default (available via Termux `pkg install clang`).
-- **LSP servers**, **MCP runtime**, **ACP**, **Copilot**, **CLI agents**, **FIM inline completions**, **Python debugger**, **git checkpoints**, **Jupyter kernels** beyond plain Python cells.
+- **ACP** — dropped on Android (requires local CLI agent stdio runtimes; minimal no-op shim kept for upstream renderer compatibility).
+- **LSP servers**, **MCP runtime**, **CLI agents**, **FIM inline completions**, **Python debugger**, **git checkpoints**, **Jupyter kernels** beyond plain Python cells.
 
 ---
 

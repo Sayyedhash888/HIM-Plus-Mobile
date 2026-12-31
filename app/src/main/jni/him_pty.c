@@ -68,6 +68,7 @@ Java_ai_himplus_ude_PtyBridge_createSubprocess(
         free_c_array(envp);
         return NULL;
     }
+    fcntl(master_fd, F_SETFD, FD_CLOEXEC);
 
     if (grantpt(master_fd) != 0 || unlockpt(master_fd) != 0) {
         close(master_fd);

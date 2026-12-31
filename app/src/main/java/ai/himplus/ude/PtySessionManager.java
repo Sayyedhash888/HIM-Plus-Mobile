@@ -45,7 +45,7 @@ public class PtySessionManager {
         volatile boolean disposed = false;
 
         // Native PTY state
-        int masterFd = -1;
+        final AtomicInteger masterFd = new AtomicInteger(-1);
         int pid = -1;
 
         // Fallback ProcessBuilder state
@@ -114,7 +114,7 @@ public class PtySessionManager {
                 int[] pair = PtyBridge.createSubprocess(shell, cwd, args, envp, r, c);
                 if (pair != null && pair.length == 2 && pair[0] >= 0 && pair[1] > 0) {
                     Session s = new Session(sid, label, cwd, "native-pty", shell);
-                    s.masterFd = pair[0];
+                    s.masterFd.set(pair[0]);
                     s.pid = pair[1];
                     sessions.put(sid, s);
                     startNativeReader(s);
@@ -214,11 +214,13 @@ public class PtySessionManager {
     private void startNativeReader(Session s) {
         new Thread(() -> {
             byte[] buf = new byte[4096];
-            while (!s.disposed && s.masterFd >= 0) {
-                int n = PtyBridge.readFd(s.masterFd, buf, buf.length);
+            while (!s.disposed) {
+                int fd = s.masterFd.get();
+                if (fd < 0) break;
+                int n = PtyBridge.readFd(fd, buf, buf.length);
                 if (n > 0) {
                     callback.onData(s.id, new String(buf, 0, n, StandardCharsets.UTF_8));
-                } else if (n < 0) {
+                } else {
                     break;
                 }
             }
@@ -228,8 +230,8 @@ public class PtySessionManager {
     private void startNativeWaiter(Session s) {
         new Thread(() -> {
             int code = PtyBridge.waitFor(s.pid);
-            PtyBridge.closeFd(s.masterFd);
-            s.masterFd = -1;
+            int fd = s.masterFd.getAndSet(-1);
+            if (fd >= 0) PtyBridge.closeFd(fd);
             sessions.remove(s.id);
             if (!s.disposed) callback.onExit(s.id, code);
         }, "him-pty-wait-" + s.id).start();
@@ -280,8 +282,9 @@ public class PtySessionManager {
                 return true;
             }
             byte[] bytes = data.getBytes(StandardCharsets.UTF_8);
-            if ("native-pty".equals(s.backend) && s.masterFd >= 0) {
-                return PtyBridge.writeFd(s.masterFd, bytes, bytes.length) >= 0;
+            if ("native-pty".equals(s.backend)) {
+                int fd = s.masterFd.get();
+                if (fd >= 0) return PtyBridge.writeFd(fd, bytes, bytes.length) >= 0;
             }
             if (s.stdin != null) {
                 s.stdin.write(bytes);
@@ -301,9 +304,12 @@ public class PtySessionManager {
                 sendBridgePost("/pty/resize", new JSONObject().put("id", s.remoteId).put("cols", cols).put("rows", rows));
                 return true;
             }
-            if ("native-pty".equals(s.backend) && s.masterFd >= 0) {
-                PtyBridge.setPtyWindowSize(s.masterFd, rows, cols, s.pid);
-                return true;
+            if ("native-pty".equals(s.backend)) {
+                int fd = s.masterFd.get();
+                if (fd >= 0) {
+                    PtyBridge.setPtyWindowSize(fd, rows, cols, s.pid);
+                    return true;
+                }
             }
         } catch (Exception ignored) {
         }
@@ -353,9 +359,9 @@ public class PtySessionManager {
                 sendBridgePost("/pty/dispose", new JSONObject().put("id", s.remoteId));
             } else if ("native-pty".equals(s.backend)) {
                 if (s.pid > 0) PtyBridge.sendSignal(s.pid, PtyBridge.SIGHUP);
-                if (s.masterFd >= 0) {
-                    PtyBridge.closeFd(s.masterFd);
-                    s.masterFd = -1;
+                int fd = s.masterFd.getAndSet(-1);
+                if (fd >= 0) {
+                    PtyBridge.closeFd(fd);
                 }
             } else if (s.process != null) {
                 s.process.destroy();

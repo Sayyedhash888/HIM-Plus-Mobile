@@ -159,6 +159,8 @@
   var pendingConfirm = new Map();
   var pendingFolder = new Map();
   var pendingGitClone = new Map();
+  var pendingCopilot = new Map();
+  var copilotListeners = new Set();
   var pendingBootstrap = new Map();
 
   window.__himNativeEmit = function (json) {
@@ -208,6 +210,22 @@
     }
     if (e.kind === 'storageStatus') {
       emitLocal('storage:status', e);
+      return;
+    }
+    if (e.kind === 'copilot') {
+      if (e.type === 'status' && e.status) {
+        copilotListeners.forEach(function (fn) {
+          try {
+            fn(e.status);
+          } catch (error) {
+            console.error('[him] copilot status listener failed', error);
+          }
+        });
+      } else if (e.requestId && pendingCopilot.has(e.requestId)) {
+        var cpResolve = pendingCopilot.get(e.requestId);
+        pendingCopilot.delete(e.requestId);
+        cpResolve(e.result);
+      }
       return;
     }
     if (e.kind === 'gitClone') {
@@ -2006,27 +2024,21 @@
           running: false,
           serverAvailable: false,
           signedIn: false,
-          kind: 'unavailable',
-          message: 'GitHub Copilot is not available in the Android build.',
+          kind: 'Inactive',
+          message: 'GitHub Copilot requires the Android app runtime.',
         });
       },
       setRoot: function () {
-        return Promise.resolve({
-          running: false,
-          serverAvailable: false,
-          signedIn: false,
-          kind: 'unavailable',
-          message: 'GitHub Copilot is not available in the Android build.',
-        });
+        return stub.copilot.status();
       },
       signIn: function () {
-        return Promise.resolve({ ok: false, error: 'GitHub Copilot is not available in the Android build.' });
+        return Promise.resolve({ ok: false, error: 'GitHub Copilot requires the Android app runtime.' });
       },
       signOut: function () {
         return Promise.resolve();
       },
       verifyAuth: function () {
-        return Promise.resolve({ signedIn: false, message: 'GitHub Copilot is not available in the Android build.' });
+        return Promise.resolve({ signedIn: false, message: 'GitHub Copilot requires the Android app runtime.' });
       },
       complete: function () {
         return Promise.resolve(null);
@@ -2037,14 +2049,15 @@
       onStatus: noopUnsub,
     },
     acp: {
+      // ACP removed on Android; minimal no-op shim kept solely for upstream renderer compatibility.
       prompt: function () {
-        return unavailable('ACP agents');
+        return Promise.resolve({ ok: false, error: 'ACP is not supported on Android.' });
       },
       connect: function () {
-        return unavailable('ACP agents');
+        return Promise.resolve({ ok: false, error: 'ACP is not supported on Android.' });
       },
       setModel: function () {
-        return unavailable('ACP agents');
+        return Promise.resolve({ ok: false, error: 'ACP is not supported on Android.' });
       },
       cancel: function () {
         return Promise.resolve();
@@ -2056,7 +2069,7 @@
         return Promise.resolve([]);
       },
       health: function (command) {
-        return Promise.resolve({ ok: false, command: command || '', error: 'ACP agents are not available in the Android build.' });
+        return Promise.resolve({ ok: false, command: command || '', error: 'ACP is not supported on Android.' });
       },
       onEvent: noopUnsub,
     },
@@ -2448,7 +2461,94 @@
     lsp: stub.lsp,
     chats: chats,
     fim: stub.fim,
-    copilot: stub.copilot,
+    copilot: {
+      status: function () {
+        if (IS_NATIVE && typeof N.copilotStatus === 'function') {
+          try {
+            return Promise.resolve(JSON.parse(N.copilotStatus()));
+          } catch (e) {
+            return stub.copilot.status();
+          }
+        }
+        return stub.copilot.status();
+      },
+      setRoot: function (root) {
+        if (IS_NATIVE && typeof N.copilotSetRoot === 'function') {
+          try {
+            return Promise.resolve(JSON.parse(N.copilotSetRoot(String(root || ''))));
+          } catch (e) {
+            return stub.copilot.status();
+          }
+        }
+        return stub.copilot.setRoot(root);
+      },
+      signIn: function (root) {
+        if (IS_NATIVE && typeof N.copilotSignIn === 'function') {
+          var reqId = uid('cp-auth');
+          return new Promise(function (resolve) {
+            pendingCopilot.set(reqId, function (result) {
+              resolve(result || { ok: false, error: 'GitHub Copilot sign-in failed.' });
+            });
+            N.copilotSignIn(reqId, String(root || guardRoot || DEFAULT_WORKSPACE));
+          });
+        }
+        return stub.copilot.signIn(root);
+      },
+      signOut: function () {
+        if (IS_NATIVE && typeof N.copilotSignOut === 'function') {
+          N.copilotSignOut();
+        }
+        return Promise.resolve();
+      },
+      verifyAuth: function () {
+        if (IS_NATIVE && typeof N.copilotVerifyAuth === 'function') {
+          var reqId = uid('cp-verify');
+          return new Promise(function (resolve) {
+            pendingCopilot.set(reqId, function (result) {
+              resolve(result || { signedIn: false, message: 'Could not verify Copilot auth.' });
+            });
+            N.copilotVerifyAuth(reqId);
+          });
+        }
+        return stub.copilot.verifyAuth();
+      },
+      complete: function (input) {
+        if (IS_NATIVE && typeof N.copilotComplete === 'function') {
+          pendingCopilot.forEach(function (resolveFn, key) {
+            if (key.indexOf('cp-cmp-') === 0) {
+              pendingCopilot.delete(key);
+              try { resolveFn(null); } catch (e) {}
+            }
+          });
+          if (typeof N.copilotCancelComplete === 'function') {
+            try { N.copilotCancelComplete(); } catch (e) {}
+          }
+          var reqId = uid('cp-cmp');
+          return new Promise(function (resolve) {
+            pendingCopilot.set(reqId, function (result) {
+              resolve(result || null);
+            });
+            try {
+              N.copilotComplete(reqId, JSON.stringify(input || {}));
+            } catch (e) {
+              pendingCopilot.delete(reqId);
+              resolve(null);
+            }
+          });
+        }
+        return stub.copilot.complete(input);
+      },
+      accept: function () {
+        return Promise.resolve();
+      },
+      onStatus: function (callback) {
+        if (typeof callback !== 'function') return noopUnsub;
+        copilotListeners.add(callback);
+        return function () {
+          copilotListeners.delete(callback);
+        };
+      },
+    },
     acp: stub.acp,
     checkpoint: stub.checkpoint,
     git: stub.git,

@@ -81,6 +81,7 @@ public class HimNative {
     private final GitRunner gitRunner;
     private final PtySessionManager ptyManager;
     private final SshManager sshManager;
+    private final CopilotManager copilotManager;
 
     HimNative(Activity activity, WebView webView) {
         this.activity = activity;
@@ -119,6 +120,16 @@ public class HimNative {
                 }
             }
         });
+        this.copilotManager = new CopilotManager(credentials, status -> {
+            try {
+                JSONObject e = new JSONObject();
+                e.put("kind", "copilot");
+                e.put("type", "status");
+                e.put("status", status);
+                emit(e);
+            } catch (Exception ignored) {
+            }
+        });
         ensureStorage();
     }
 
@@ -129,6 +140,10 @@ public class HimNative {
         }
         try {
             ptyManager.disposeAll();
+        } catch (Exception ignored) {
+        }
+        try {
+            copilotManager.cleanup();
         } catch (Exception ignored) {
         }
     }
@@ -1734,6 +1749,76 @@ public class HimNative {
     @JavascriptInterface
     public String sshBuildCommand(String host, int port, String user, String keyName, String remotePath) {
         return sshManager.buildConnectCommand(host, port, user, keyName, remotePath).toString();
+    }
+
+    // ------------------------------------------------------------------ GitHub Copilot (inline completions)
+
+    @JavascriptInterface
+    public String copilotStatus() {
+        return copilotManager.getStatus().toString();
+    }
+
+    @JavascriptInterface
+    public String copilotSetRoot(String root) {
+        return copilotManager.setRoot(root).toString();
+    }
+
+    @JavascriptInterface
+    public void copilotSignIn(String requestId, String root) {
+        new Thread(() -> {
+            JSONObject result = copilotManager.signIn(root);
+            try {
+                JSONObject e = new JSONObject();
+                e.put("kind", "copilot");
+                e.put("type", "signIn");
+                e.put("requestId", requestId);
+                e.put("result", result);
+                emit(e);
+            } catch (Exception ignored) {
+            }
+        }, "him-copilot-signin").start();
+    }
+
+    @JavascriptInterface
+    public void copilotSignOut() {
+        copilotManager.signOut();
+    }
+
+    @JavascriptInterface
+    public void copilotVerifyAuth(String requestId) {
+        new Thread(() -> {
+            JSONObject result = copilotManager.verifyAuth();
+            try {
+                JSONObject e = new JSONObject();
+                e.put("kind", "copilot");
+                e.put("type", "verifyAuth");
+                e.put("requestId", requestId);
+                e.put("result", result);
+                emit(e);
+            } catch (Exception ignored) {
+            }
+        }, "him-copilot-verify").start();
+    }
+
+    @JavascriptInterface
+    public void copilotComplete(String requestId, String inputJson) {
+        new Thread(() -> {
+            JSONObject result = copilotManager.complete(inputJson);
+            try {
+                JSONObject e = new JSONObject();
+                e.put("kind", "copilot");
+                e.put("type", "complete");
+                e.put("requestId", requestId);
+                e.put("result", result == null ? JSONObject.NULL : result);
+                emit(e);
+            } catch (Exception ignored) {
+            }
+        }, "him-copilot-complete").start();
+    }
+
+    @JavascriptInterface
+    public void copilotCancelComplete() {
+        copilotManager.cancelActiveCompletion();
     }
 
     @JavascriptInterface
